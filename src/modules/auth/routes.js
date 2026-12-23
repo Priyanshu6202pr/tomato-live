@@ -1,0 +1,73 @@
+const { Router } = require("express");
+const bcrypt = require("bcryptjs");
+const { z } = require("zod");
+const prisma = require("../../config/db");
+const { authenticate } = require("../../middleware/authenticate");
+const { signToken } = require("../../utils/jwt");
+
+const router = Router();
+
+const registerSchema = z.object({
+    name: z.string().trim().min(2).max(100),
+    email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
+    password: z.string().min(8).max(128),
+}).strict();
+
+const loginSchema = z.object({
+    email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
+    password: z.string().min(1).max(128),
+}).strict();
+
+function publicUser(user) {
+    return { id: user.id, name: user.name, email: user.email, role: user.role };
+}
+
+router.post("/register", async (req, res, next) => {
+    try {
+        const input = registerSchema.parse(req.body);
+        const passwordHash = await bcrypt.hash(input.password, 12);
+        const user = await prisma.user.create({
+            data: {
+                name: input.name,
+                email: input.email,
+                passwordHash,
+                role: "CUSTOMER",
+                customer: { create: {} },
+            },
+        });
+        return res.status(201).json({ token: signToken(user), user: publicUser(user) });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.post("/login", async (req, res, next) => {
+    try {
+        const input = loginSchema.parse(req.body);
+        const user = await prisma.user.findUnique({ where: { email: input.email } });
+        const valid = user && await bcrypt.compare(input.password, user.passwordHash);
+        if (!valid) {
+            return next({ status: 401, code: "INVALID_CREDENTIALS", message: "Email or password is incorrect" });
+        }
+        return res.status(200).json({ token: signToken(user), user: publicUser(user) });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.get("/me", authenticate, async (req, res, next) => {
+    try {
+        const user = await prisma.user.findUnique({
+            where: { id: req.actor.id },
+            select: { id: true, name: true, email: true, role: true },
+        });
+        if (!user) {
+            return next({ status: 401, code: "INVALID_TOKEN", message: "Authenticated user no longer exists" });
+        }
+        return res.status(200).json({ user });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+module.exports = router;

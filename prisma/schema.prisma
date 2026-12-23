@@ -1,9 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -21,11 +15,66 @@ enum Role {
 }
 
 model User {
+  id           String       @id @default(uuid())
+  name         String
+  email        String       @unique
+  passwordHash String
+  role         Role
+  customer     Customer?
+  rider        Rider?
+  restaurant   Restaurant?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+model Customer {
   id        String   @id @default(uuid())
-  name      String
-  email     String   @unique
-  password  String
-  role      Role     @default(CUSTOMER)
+  userId    String   @unique
+  phone     String?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model Restaurant {
+  id          String     @id @default(uuid())
+  userId      String     @unique
+  name        String
+  description String?
+  address     String
+  lat         Float?
+  lng         Float?
+  isActive    Boolean    @default(true)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  menuItems   MenuItem[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Rider {
+  id               String   @id @default(uuid())
+  userId           String   @unique
+  phone            String?
+  isOnline         Boolean  @default(false)
+  isAvailable      Boolean  @default(false)
+  capacity         Int      @default(1)
+  activeOrderCount Int      @default(0)
+  lastSeenAt       DateTime?
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model MenuItem {
+  id           String     @id @default(uuid())
+  restaurantId String
+  name         String
+  description  String?
+  price        Decimal    @db.Decimal(10, 2)
+  isAvailable  Boolean    @default(true)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([restaurantId, isAvailable])
 }
