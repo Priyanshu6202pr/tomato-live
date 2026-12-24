@@ -14,17 +14,66 @@ enum Role {
   ADMIN
 }
 
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OrderStatus {
+  PAYMENT_PENDING
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  REJECTED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum RiderOfferStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  SUPERSEDED
+}
+
+enum DeliveryAssignmentStatus {
+  ASSIGNED
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
 model User {
-  id           String       @id @default(uuid())
-  name         String
-  email        String       @unique
-  passwordHash String
-  role         Role
-  customer     Customer?
-  rider        Rider?
-  restaurant   Restaurant?
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id                  String       @id @default(uuid())
+  name                String
+  email               String       @unique
+  passwordHash        String
+  role                Role
+  customer            Customer?
+  rider               Rider?
+  restaurant          Restaurant?
+  verificationReviewsRestaurant Restaurant[] @relation("RestaurantReviewer")
+  verificationReviewsRider      Rider[]      @relation("RiderReviewer")
+  orderStatusChanges  OrderStatusHistory[] @relation("OrderStatusActor")
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
 }
 
 model Customer {
@@ -32,37 +81,57 @@ model Customer {
   userId    String   @unique
   phone     String?
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders    Order[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model Restaurant {
-  id          String     @id @default(uuid())
-  userId      String     @unique
-  name        String
-  description String?
-  address     String
-  lat         Float?
-  lng         Float?
-  isActive    Boolean    @default(true)
-  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  menuItems   MenuItem[]
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  name               String
+  phone              String?
+  description        String?
+  address            String
+  lat                Float?
+  lng                Float?
+  imageUrl           String?
+  isActive           Boolean            @default(true)
+  verificationStatus VerificationStatus @default(PENDING)
+  reviewedById       String?
+  reviewedAt         DateTime?
+  rejectionReason    String?
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy         User?              @relation("RestaurantReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  menuItems          MenuItem[]
+  orders             Order[]
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([verificationStatus, isActive])
 }
 
 model Rider {
-  id               String   @id @default(uuid())
-  userId           String   @unique
-  phone            String?
-  isOnline         Boolean  @default(false)
-  isAvailable      Boolean  @default(false)
-  capacity         Int      @default(1)
-  activeOrderCount Int      @default(0)
-  lastSeenAt       DateTime?
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  phone              String?
+  isOnline           Boolean            @default(false)
+  isAvailable        Boolean            @default(false)
+  capacity           Int                @default(1)
+  activeOrderCount   Int                @default(0)
+  lastSeenAt         DateTime?
+  verificationStatus VerificationStatus @default(PENDING)
+  reviewedById       String?
+  reviewedAt         DateTime?
+  rejectionReason    String?
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy         User?              @relation("RiderReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  offers             RiderOffer[]
+  assignments        DeliveryAssignment[]
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([verificationStatus, isOnline, isAvailable])
 }
 
 model MenuItem {
@@ -70,11 +139,137 @@ model MenuItem {
   restaurantId String
   name         String
   description  String?
+  imageUrl     String?
   price        Decimal    @db.Decimal(10, 2)
   isAvailable  Boolean    @default(true)
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  orderItems   OrderItem[]
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
   @@index([restaurantId, isAvailable])
+}
+
+model Order {
+  id                String      @id @default(uuid())
+  customerId        String
+  restaurantId      String
+  status            OrderStatus @default(PAYMENT_PENDING)
+  subtotal          Decimal     @db.Decimal(10, 2)
+  deliveryFee       Decimal     @default(0) @db.Decimal(10, 2)
+  total             Decimal     @db.Decimal(10, 2)
+  deliveryAddress   String
+  deliveryLat       Float?
+  deliveryLng       Float?
+  idempotencyKey    String
+  requestHash       String
+  customer          Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  restaurant        Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  items             OrderItem[]
+  payment           Payment?
+  statusHistory     OrderStatusHistory[]
+  riderOffers       RiderOffer[]
+  assignment        DeliveryAssignment?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  @@unique([customerId, idempotencyKey])
+  @@index([restaurantId, status, createdAt])
+  @@index([customerId, createdAt])
+}
+
+model OrderItem {
+  id           String   @id @default(uuid())
+  orderId      String
+  menuItemId   String?
+  itemName     String
+  unitPrice    Decimal  @db.Decimal(10, 2)
+  quantity     Int
+  lineTotal    Decimal  @db.Decimal(10, 2)
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem     MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([orderId])
+}
+
+model OrderStatusHistory {
+  id          String      @id @default(uuid())
+  orderId     String
+  actorUserId String?
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  note        String?
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor       User?       @relation("OrderStatusActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  createdAt   DateTime    @default(now())
+
+  @@index([orderId, createdAt])
+}
+
+model Payment {
+  id        String        @id @default(uuid())
+  orderId   String        @unique
+  amount    Decimal       @db.Decimal(10, 2)
+  currency  String        @default("INR")
+  status    PaymentStatus @default(PENDING)
+  order     Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  refunds   Refund[]
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+model PaymentWebhookEvent {
+  id                String   @id @default(uuid())
+  providerEventId   String   @unique
+  eventType         String
+  payloadHash       String
+  processedAt       DateTime?
+  receivedAt        DateTime @default(now())
+
+  @@index([eventType, receivedAt])
+}
+
+model Refund {
+  id        String       @id @default(uuid())
+  paymentId String
+  amount    Decimal      @db.Decimal(10, 2)
+  reason    String
+  status    RefundStatus @default(PENDING)
+  payment   Payment      @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([paymentId, status])
+}
+
+model RiderOffer {
+  id        String           @id @default(uuid())
+  orderId   String
+  riderId   String
+  status    RiderOfferStatus @default(PENDING)
+  expiresAt DateTime
+  order     Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider     Rider            @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([riderId, status, expiresAt])
+  @@index([orderId, status])
+}
+
+model DeliveryAssignment {
+  id         String                   @id @default(uuid())
+  orderId    String                   @unique
+  riderId    String
+  status     DeliveryAssignmentStatus @default(ASSIGNED)
+  assignedAt DateTime                 @default(now())
+  pickedUpAt DateTime?
+  deliveredAt DateTime?
+  order      Order                    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider      Rider                    @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  createdAt  DateTime                 @default(now())
+  updatedAt  DateTime                 @updatedAt
+
+  @@index([riderId, status])
 }

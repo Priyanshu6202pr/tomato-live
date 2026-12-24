@@ -51,7 +51,14 @@ router.post("/actors", async (req, res, next) => {
                         email: actorEmail("rider"),
                         passwordHash,
                         role: "RIDER",
-                        rider: { create: { capacity: input.rider_capacity } },
+                        rider: {
+                            create: {
+                                capacity: input.rider_capacity,
+                                verificationStatus: "APPROVED",
+                                isOnline: true,
+                                isAvailable: true,
+                            },
+                        },
                     },
                     include: { rider: true },
                 });
@@ -71,6 +78,8 @@ router.post("/actors", async (req, res, next) => {
                                 address: `Near ${input.near.lat}, ${input.near.lng}`,
                                 lat: input.near.lat,
                                 lng: input.near.lng,
+                                verificationStatus: "APPROVED",
+                                isActive: true,
                             },
                         },
                     },

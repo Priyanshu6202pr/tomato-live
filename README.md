@@ -1,12 +1,12 @@
-# Tomato Live — Day 1 Foundation
+# Tomato Live — Backend Foundation and Order/Payment Slice
 
 Tomato Live is a backend for food ordering, restaurant preparation, rider dispatch and live delivery tracking. This document records the Day 1 scope from the five-day plan and gives the implementation contract for the foundation: local services, database actors, authentication, validation and health checks.
 
 ## Day 1 outcome
 
-At the end of Day 1, a developer should be able to start the API, PostgreSQL and Redis with Docker Compose; apply the initial Prisma migration; create and authenticate customer, restaurant, rider and admin actors; and use the gated evaluator hook to create test actors.
+The current implementation includes the Day 1 actor/auth foundation plus restaurant menu, idempotent order creation and mock payment confirmation. Start the API, PostgreSQL and Redis with Docker Compose, apply Prisma migrations, and seed the initial admin account.
 
-Day 1 does not implement ordering, payments or dispatch. The API inventory later in this README shows how the foundation grows into the complete project.
+Dispatch workers, rider location/offer APIs, order status transitions, live tracking and AI support remain planned work.
 
 ## Stack and structure
 
@@ -81,101 +81,18 @@ docker compose logs -f api
 
 This Compose setup runs the code baked into the API image. Rebuild after source changes with `docker compose up --build -d`.
 
-## Day 1 data model
+## Data model
 
-`User` is the identity and authentication record. The `role` determines which profile and actions apply. `Customer`, `Rider` and `Restaurant` are role-specific profiles linked one-to-one to a user. `MenuItem` belongs to a restaurant. Passwords are stored only as bcrypt hashes in `User.passwordHash`.
+`User` is the identity record; `Customer`, `Restaurant` and `Rider` are one-to-one role profiles. Admins are users with role `ADMIN`, created by the seed command rather than public registration. Restaurants and riders carry verification status and reviewer audit fields. Restaurant menus use `MenuItem` rows with decimal prices.
 
-The following is the target Day 1 actor/menu schema. It includes operational rider fields that later days use; they can have safe defaults until location and dispatch are implemented.
+The schema includes `Order` and `OrderItem` with immutable item and price snapshots; `OrderStatusHistory`; `Payment`; deduplicated `PaymentWebhookEvent`; `Refund`; and the dispatch models `RiderOffer` and `DeliveryAssignment`. Each order stores a customer-scoped idempotency key and request hash. Current rider coordinates belong in Redis GEO rather than a high-frequency PostgreSQL table.
 
-```prisma
-generator client {
-  provider = "prisma-client-js"
-}
-
-datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
-}
-
-enum Role {
-  CUSTOMER
-  RESTAURANT
-  RIDER
-  ADMIN
-}
-
-model User {
-  id           String       @id @default(uuid())
-  name         String
-  email        String       @unique
-  passwordHash String
-  role         Role
-  customer     Customer?
-  rider        Rider?
-  restaurant   Restaurant?
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-}
-
-model Customer {
-  id        String   @id @default(uuid())
-  userId    String   @unique
-  phone     String?
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
-
-model Restaurant {
-  id          String     @id @default(uuid())
-  userId      String     @unique
-  name        String
-  description String?
-  address     String
-  lat         Float?
-  lng         Float?
-  isActive    Boolean    @default(true)
-  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  menuItems   MenuItem[]
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
-}
-
-model Rider {
-  id              String   @id @default(uuid())
-  userId          String   @unique
-  phone           String?
-  isOnline        Boolean  @default(false)
-  isAvailable     Boolean  @default(false)
-  capacity        Int      @default(1)
-  activeOrderCount Int     @default(0)
-  lastSeenAt      DateTime?
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-}
-
-model MenuItem {
-  id           String     @id @default(uuid())
-  restaurantId String
-  name         String
-  description  String?
-  price        Decimal    @db.Decimal(10, 2)
-  isAvailable  Boolean    @default(true)
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-
-  @@index([restaurantId, isAvailable])
-}
-```
-
-Store menu prices as decimals in the database and convert them consistently at API boundaries. For future order totals, load prices from PostgreSQL; never trust a client-supplied total. Validate that profile roles match their `User.role` when creating profiles. An admin has a `User` record with `role = ADMIN` and no separate profile.
+See [prisma/schema.prisma](/Users/priyanshuprince/Desktop/tomato-live/prisma/schema.prisma) for the authoritative schema. Prices are loaded from PostgreSQL and calculated server-side; client-supplied totals are never trusted.
 
 ## API conventions
 
 - Prefix product APIs with `/api`.
-- Use JSON request/response bodies, except the later payment webhook which needs raw request bytes for signature verification.
+- Use JSON request/response bodies. Payment signature verification uses the exact raw JSON bytes captured before parsing.
 - Require a bearer JWT for authenticated routes. Derive the actor ID and role from the verified token; do not accept a caller's role as authority.
 - Use `401` for missing/invalid authentication, `403` for a valid identity without permission, `404` for missing resources, `409` for state or uniqueness conflicts, and `422` for invalid request fields.
 - Keep errors consistent, for example:
@@ -273,25 +190,45 @@ Required response keys and item fields:
 
 Use `lng` for longitude. The evaluator hook creates the matching `User` and profile records, hashes generated passwords even if test actors do not log in with them, and signs tokens using the same JWT configuration as normal login.
 
-## Full project API inventory
+## Endpoints implemented so far
 
-The following routes come from the project brief and five-day plan. Implement Day 1 routes first, then add the remaining routes on the planned days. Keep the required paths and methods unchanged.
+| Method | Endpoint | Notes |
+|---|---|---|
+| `GET` | `/health` | API liveness |
+| `POST` | `/api/auth/register` | Customer registration |
+| `POST` | `/api/auth/register/restaurant` | Restaurant owner registration; pending approval |
+| `POST` | `/api/auth/register/rider` | Rider registration; pending approval |
+| `POST` | `/api/auth/login` | Login for customer, restaurant, rider or seeded admin |
+| `GET` | `/api/auth/me` | Current user from bearer token |
+| `POST` | `/api/eval/actors` | Gated evaluator actor factory |
+| `GET` | `/api/admin/verifications/pending` | Admin-only pending applications |
+| `POST` | `/api/admin/restaurants/:id/verify` | Admin approves restaurant |
+| `POST` | `/api/admin/restaurants/:id/reject` | Admin rejects restaurant with reason |
+| `POST` | `/api/admin/riders/:id/verify` | Admin approves rider |
+| `POST` | `/api/admin/riders/:id/reject` | Admin rejects rider with reason |
+| `GET` | `/api/restaurants` | Browse approved and active restaurants |
+| `GET` | `/api/restaurants/:id/menu` | Browse available menu items |
+| `POST` | `/api/restaurants/:id/menu` | Owner/admin adds menu item |
+| `PATCH` | `/api/menu-items/:id` | Owner/admin updates menu item |
+| `DELETE` | `/api/menu-items/:id` | Owner/admin removes menu item |
+| `POST` | `/api/orders` | Customer creates order; requires `Idempotency-Key`; creates pending payment |
+| `GET` | `/api/orders/:id` | Authorized order details; includes `id`, `status`, `total` |
+| `POST` | `/api/payments/create` | Returns mock payment details for the customer's pending order |
+| `POST` | `/api/payments/webhook` | Verifies raw-body HMAC and marks payment/order successful once |
+
+Order creation reads item prices from PostgreSQL and snapshots item names/prices. The webhook requires `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>` over `<t>.<raw request body>` and deduplicates provider event IDs.
+
+### Admin login
+
+There is no public admin registration route. Set `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, then run `docker compose exec api npm run prisma:seed`. The admin uses the same `POST /api/auth/login` route and receives an `ADMIN` JWT. Verification endpoints require that token.
+
+## Remaining project API inventory
+
+The remaining routes come from the project brief and five-day plan. Keep evaluator-required paths and methods unchanged.
 
 | Day | Method | Endpoint | Purpose |
 |---|---|---|---|
-| 1 | `POST` | `/api/auth/register` | Customer registration |
-| 1 | `POST` | `/api/auth/login` | Authenticate and issue JWT |
-| 1 | `GET` | `/api/auth/me` | Current authenticated actor |
-| 1 | `POST` | `/api/eval/actors` | Gated test actor factory |
-| 1 | `GET` | `/health` | Liveness/readiness check |
-| 2 | `GET` | `/api/restaurants` | List restaurants |
-| 2 | `GET` | `/api/restaurants/:id/menu` | List available menu items |
-| 2 | `POST` | `/api/restaurants/:id/menu` | Add a menu item (restaurant/admin policy) |
-| 2 | `PATCH` | `/api/menu-items/:id` | Update menu item |
-| 2 | `POST` | `/api/orders` | Create order; require `Idempotency-Key` |
-| 2 | `GET` | `/api/orders/:id` | Read order; include `id`, `status`, `total` |
 | 2 | `POST` | `/api/orders/:id/status` | Apply allowed restaurant/order status transition |
-| 2 | `POST` | `/api/payments/webhook` | Verify signed payment event and deduplicate |
 | 2+ | `GET` | `/api/restaurants/:id/orders` | Restaurant's orders (supporting route) |
 | 2+ | `POST` | `/api/orders/:id/cancel` | Cancel when policy permits (supporting route) |
 | 3 | `POST` | `/api/riders/:id/location` | Rider GPS ping; update Redis GEO and heartbeat |

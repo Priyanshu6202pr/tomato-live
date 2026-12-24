@@ -22,6 +22,10 @@ function errorHandler(error, req, res, next) {
         });
     }
 
+    if (error.code === "P2025") {
+        return res.status(404).json({ error: { code: "NOT_FOUND", message: "The requested record was not found" } });
+    }
+
     const status = Number.isInteger(error.status) ? error.status : 500;
     if (status >= 500) console.error("Request failed:", error);
     return res.status(status).json({

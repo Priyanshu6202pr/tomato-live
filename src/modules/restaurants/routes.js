@@ -1,0 +1,120 @@
+const { Router } = require("express");
+const { z } = require("zod");
+const prisma = require("../../config/db");
+const { authenticate, requireRole } = require("../../middleware/authenticate");
+
+const router = Router();
+const menuItemSchema = z.object({
+    name: z.string().trim().min(2).max(150),
+    description: z.string().trim().max(2000).optional(),
+    imageUrl: z.string().url().max(2000).optional(),
+    price: z.number().positive().max(99999999.99),
+    isAvailable: z.boolean().optional(),
+}).strict();
+
+async function canManageRestaurant(restaurantId, actor) {
+    const restaurant = await prisma.restaurant.findUnique({
+        where: { id: restaurantId },
+        select: { id: true, userId: true },
+    });
+    return restaurant && (actor.role === "ADMIN" || (actor.role === "RESTAURANT" && restaurant.userId === actor.id));
+}
+
+router.get("/restaurants", async (req, res, next) => {
+    try {
+        const restaurants = await prisma.restaurant.findMany({
+            where: { isActive: true, verificationStatus: "APPROVED" },
+            select: {
+                id: true,
+                name: true,
+                description: true,
+                address: true,
+                lat: true,
+                lng: true,
+                imageUrl: true,
+                menuItems: { where: { isAvailable: true }, select: { id: true }, take: 1 },
+            },
+            orderBy: { name: "asc" },
+        });
+        return res.json({ restaurants: restaurants.map(({ menuItems, ...restaurant }) => ({
+            ...restaurant,
+            hasMenu: menuItems.length > 0,
+        })) });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.get("/restaurants/:id/menu", async (req, res, next) => {
+    try {
+        const restaurant = await prisma.restaurant.findFirst({
+            where: { id: req.params.id, isActive: true, verificationStatus: "APPROVED" },
+            select: { id: true, name: true },
+        });
+        if (!restaurant) {
+            return next({ status: 404, code: "RESTAURANT_NOT_FOUND", message: "Restaurant not found" });
+        }
+        const items = await prisma.menuItem.findMany({
+            where: { restaurantId: restaurant.id, isAvailable: true },
+            orderBy: { name: "asc" },
+        });
+        return res.json({ restaurant, items });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.post("/restaurants/:id/menu", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
+    try {
+        const input = menuItemSchema.parse(req.body);
+        if (!await canManageRestaurant(req.params.id, req.actor)) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot manage this restaurant's menu" });
+        }
+        const item = await prisma.menuItem.create({
+            data: { ...input, restaurantId: req.params.id },
+        });
+        return res.status(201).json({ item });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.patch("/menu-items/:id", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
+    try {
+        const input = menuItemSchema.partial().parse(req.body);
+        if (Object.keys(input).length === 0) {
+            return next({ status: 422, code: "VALIDATION_ERROR", message: "Provide at least one menu field to update" });
+        }
+        const item = await prisma.menuItem.findUnique({
+            where: { id: req.params.id },
+            select: { id: true, restaurantId: true },
+        });
+        if (!item) return next({ status: 404, code: "MENU_ITEM_NOT_FOUND", message: "Menu item not found" });
+        if (!await canManageRestaurant(item.restaurantId, req.actor)) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot manage this menu item" });
+        }
+        const updated = await prisma.menuItem.update({ where: { id: item.id }, data: input });
+        return res.json({ item: updated });
+    } catch (error) {
+        return next(error);
+    }
+});
+
+router.delete("/menu-items/:id", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
+    try {
+        const item = await prisma.menuItem.findUnique({
+            where: { id: req.params.id },
+            select: { id: true, restaurantId: true },
+        });
+        if (!item) return next({ status: 404, code: "MENU_ITEM_NOT_FOUND", message: "Menu item not found" });
+        if (!await canManageRestaurant(item.restaurantId, req.actor)) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot manage this menu item" });
+        }
+        await prisma.menuItem.delete({ where: { id: item.id } });
+        return res.status(204).send();
+    } catch (error) {
+        return next(error);
+    }
+});
+
+module.exports = router;
