@@ -3,6 +3,7 @@ const { Router } = require("express");
 const { Prisma } = require("@prisma/client");
 const { z } = require("zod");
 const prisma = require("../../config/db");
+const dispatchQueue = require("../../config/dispatch-queue");
 const { authenticate, requireRole } = require("../../middleware/authenticate");
 
 const router = Router();
@@ -23,6 +24,15 @@ const createOrderSchema = z.object({
     }
     if ((value.delivery_lat === undefined) !== (value.delivery_lng === undefined)) {
         context.addIssue({ code: "custom", path: ["delivery_lat"], message: "delivery_lat and delivery_lng must be provided together" });
+    }
+});
+
+const updateOrderStatusSchema = z.object({
+    status: z.enum(["ACCEPTED", "READY", "REJECTED"]),
+    reason: z.string().trim().min(3).max(500).optional(),
+}).strict().superRefine((value, context) => {
+    if (value.status === "REJECTED" && !value.reason) {
+        context.addIssue({ code: "custom", path: ["reason"], message: "A rejection reason is required" });
     }
 });
 
@@ -161,6 +171,104 @@ router.post("/", authenticate, requireRole("CUSTOMER"), async (req, res, next) =
         return next(error);
     }
 });
+
+router.post("/:id/status", authenticate, requireRole("RESTAURANT"), async (req, res, next) => {
+    try {
+        const input = updateOrderStatusSchema.parse(req.body);
+        const order = await prisma.order.findUnique({
+            where: { id: req.params.id },
+            include: {
+                restaurant: { select: { userId: true } },
+                payment: true,
+            },
+        });
+        if (!order) return next({ status: 404, code: "ORDER_NOT_FOUND", message: "Order not found" });
+        if (order.restaurant.userId !== req.actor.id) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot update orders for this restaurant" });
+        }
+
+        if (input.status === order.status) {
+            if (input.status === "READY") {
+                const job = await enqueueReadyOrder(order.id);
+                return res.json({ order: { id: order.id, status: order.status, total: Number(order.total) }, dispatch: job });
+            }
+            return res.json({ order: { id: order.id, status: order.status, total: Number(order.total) }, duplicate: true });
+        }
+
+        const allowed = (order.status === "PLACED" && ["ACCEPTED", "REJECTED"].includes(input.status))
+            || (order.status === "ACCEPTED" && input.status === "READY");
+        if (!allowed) {
+            return next({
+                status: 409,
+                code: "ILLEGAL_ORDER_TRANSITION",
+                message: `Cannot change order from ${order.status} to ${input.status}`,
+            });
+        }
+        if (input.status === "REJECTED" && order.payment?.status !== "SUCCEEDED") {
+            return next({ status: 409, code: "PAYMENT_NOT_SUCCEEDED", message: "Only a paid order can be rejected by the restaurant" });
+        }
+
+        const result = await prisma.$transaction(async (tx) => {
+            const changed = await tx.order.updateMany({
+                where: { id: order.id, status: order.status },
+                data: { status: input.status },
+            });
+            if (changed.count !== 1) {
+                throw Object.assign(new Error("Order status changed concurrently"), { status: 409, code: "ORDER_STATE_CONFLICT" });
+            }
+
+            await tx.orderStatusHistory.create({
+                data: {
+                    orderId: order.id,
+                    actorUserId: req.actor.id,
+                    fromStatus: order.status,
+                    toStatus: input.status,
+                    note: input.status === "REJECTED" ? input.reason : null,
+                },
+            });
+
+            let refund;
+            if (input.status === "REJECTED") {
+                await tx.payment.update({ where: { orderId: order.id }, data: { status: "REFUND_PENDING" } });
+                refund = await tx.refund.create({
+                    data: {
+                        paymentId: order.payment.id,
+                        amount: order.payment.amount,
+                        reason: input.reason,
+                    },
+                    select: { id: true, amount: true, status: true, reason: true },
+                });
+            }
+
+            return {
+                order: { id: order.id, status: input.status, total: Number(order.total) },
+                ...(refund ? { refund: { ...refund, amount: Number(refund.amount) } } : {}),
+            };
+        });
+
+        if (input.status === "READY") {
+            const dispatch = await enqueueReadyOrder(order.id);
+            return res.json({ ...result, dispatch });
+        }
+        return res.json(result);
+    } catch (error) {
+        return next(error);
+    }
+});
+
+async function enqueueReadyOrder(orderId) {
+    const jobId = `dispatch-${orderId}`;
+    try {
+        await dispatchQueue.add("dispatch-ready-order", { orderId }, { jobId });
+        return { jobId, status: "queued" };
+    } catch (error) {
+        throw Object.assign(new Error("Order is READY but dispatch job could not be queued; retry the READY update"), {
+            status: 503,
+            code: "DISPATCH_ENQUEUE_FAILED",
+            cause: error,
+        });
+    }
+}
 
 router.get("/:id", authenticate, async (req, res, next) => {
     try {

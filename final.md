@@ -1,12 +1,12 @@
 # Tomato Live — Current Implementation
 
-This document describes what is implemented in the repository now, how the current API flow works, and what is still planned. The current slice covers accounts, verification, menus, order creation and mock payment confirmation. The rider dispatch and live tracking journey is not complete yet.
+This document describes what is implemented in the repository now, how the current API flow works, and what is still planned. The current slice covers accounts, verification, menus, order creation, mock payment confirmation, restaurant order decisions and queue submission. Rider matching and live tracking are not complete yet.
 
 ## Stack and local services
 
 - Node.js 24, Express 5, JavaScript
 - PostgreSQL 16 with Prisma 6
-- Redis 7 is available in Docker Compose; rider GEO location and BullMQ dispatch are future work
+- Redis 7 is available in Docker Compose; READY orders are queued with BullMQ; rider GEO and the queue worker are future work
 - Zod validation, bcryptjs password hashing, JWT bearer tokens
 - API host port: `5001`; PostgreSQL host port: `5433`; Redis host port: `6380`
 
@@ -68,6 +68,8 @@ Authorization: Bearer <JWT>
 | `DELETE` | `/api/menu-items/:id` | Owning restaurant or admin | Delete a menu item |
 | `POST` | `/api/orders` | Customer | Create an order and pending payment; requires `Idempotency-Key` |
 | `GET` | `/api/orders/:id` | Authorized customer, owning restaurant, assigned rider or admin | Return order, item snapshots and status history; includes `id`, `status`, `total` |
+| `GET` | `/api/restaurants/:id/orders` | Owning restaurant or admin | List paid incoming/active orders; optional status filter |
+| `POST` | `/api/orders/:id/status` | Owning restaurant | Accept/reject a paid order or mark an accepted order ready |
 | `POST` | `/api/payments/create` | Customer | Return mock payment details for that customer's pending order |
 | `POST` | `/api/payments/webhook` | Signed provider request | Verify and process `payment.succeeded` once |
 
@@ -163,6 +165,8 @@ Order request example:
 
 The first order state is `PAYMENT_PENDING`. Repeating the same request with the same customer and idempotency key returns the existing order. Reusing that key for a different request returns `409 IDEMPOTENCY_CONFLICT`.
 
+After payment succeeds, the restaurant reads the order from `GET /api/restaurants/:id/orders`. It can move `PLACED` to `ACCEPTED` or `REJECTED`, then `ACCEPTED` to `READY`. Rejection sets payment to `REFUND_PENDING` and records a pending `Refund`. Marking an order `READY` adds one BullMQ job with a stable order-based job ID. Queue production is implemented; the dispatch worker is not yet implemented.
+
 ### Mock payment flow
 
 `POST /api/payments/create` accepts:
@@ -191,6 +195,49 @@ X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>
 ```
 
 The HMAC input is exactly `<t>.<raw request body>`, signed with `PAYMENT_WEBHOOK_SECRET`. The API captures the raw bytes before JSON parsing, enforces the configured timestamp tolerance, compares signatures in constant time, checks the webhook amount against the stored payment, and deduplicates the provider event ID. On first valid success it transactionally sets payment to `SUCCEEDED`, changes order from `PAYMENT_PENDING` to `PLACED`, and records status history. Replayed event IDs return a duplicate acknowledgement without reapplying the payment.
+
+## 4th commit — Restaurant order lifecycle and dispatch queue
+
+This slice adds the restaurant-side decision after payment and connects the `READY` transition to BullMQ.
+
+### Restaurant incoming orders
+
+`GET /api/restaurants/:id/orders` requires a restaurant owner JWT or an admin JWT. A restaurant owner can only read orders for their own profile. The default response lists paid orders in `PLACED`, `ACCEPTED`, `READY` or `PICKED_UP`; a `?status=...` query can filter to one supported state. Each result includes the order ID/status/total, delivery address, customer name, payment status and item snapshots. Pending-payment orders are excluded from the default list.
+
+### Restaurant order transitions
+
+`POST /api/orders/:id/status` requires the owning restaurant account. Example bodies:
+
+```json
+{ "status": "ACCEPTED" }
+```
+
+```json
+{ "status": "READY" }
+```
+
+```json
+{ "status": "REJECTED", "reason": "Kitchen cannot fulfill this order" }
+```
+
+Allowed restaurant transitions are `PLACED -> ACCEPTED`, `PLACED -> REJECTED`, and `ACCEPTED -> READY`. Other transitions return `409 ILLEGAL_ORDER_TRANSITION`. A conditional database update and status-history insert run in a transaction, so two competing status updates cannot both win. Repeating the current status is handled idempotently; repeated `READY` requests retry the queue insertion.
+
+When rejecting a paid order, the transaction sets the payment to `REFUND_PENDING`, records a `Refund` with status `PENDING`, and stores the restaurant's reason in order history. No external refund provider is connected yet.
+
+### Queue insertion on READY
+
+After the `READY` transaction commits, the API adds a BullMQ job to the `tomato-dispatch` queue:
+
+- Job name: `dispatch-ready-order`
+- Payload: `{ "orderId": "..." }`
+- Stable job ID: `dispatch-<orderId>` so repeated `READY` updates reuse a retained job instead of adding another
+- Retry policy: five attempts with exponential backoff
+
+If Redis enqueue fails, the route responds with `503 DISPATCH_ENQUEUE_FAILED`. The order stays `READY`; the restaurant can retry the same `READY` request after Redis recovers. `ioredis` is installed as BullMQ's required connection dependency. The queue producer is implemented, but there is no worker consuming jobs yet, so these jobs wait until the dispatch-worker slice is built.
+
+### Verification for this slice
+
+The Docker image rebuilt successfully. A local smoke flow verified `PLACED -> ACCEPTED -> READY`, confirmed the `READY` response reports a queued job, and confirmed the restaurant order list contains the updated state. A second paid order was rejected and returned a pending refund record. The automated test suite has not been run.
 
 ## Database models currently defined
 
@@ -226,13 +273,12 @@ docker compose up --build -d
 docker compose exec api npm run prisma:seed
 ```
 
-The image built and Prisma Client generated. The expanded schema migration was applied to the local Compose PostgreSQL database, and the admin seed completed. Admin login returned `200` with role `ADMIN`. A local smoke flow created an evaluator restaurant, added a menu item, registered a customer, created an idempotent order, signed and sent the success webhook, and fetched the order as `PLACED` with the expected total. The automated test suite has not been run.
+The image built and Prisma Client generated. The expanded schema migration was applied to the local Compose PostgreSQL database, and the admin seed completed. Admin login returned `200` with role `ADMIN`. Local smoke flows verified order/payment confirmation; restaurant acceptance and `READY` queue insertion; restaurant order listing; and rejection with a pending refund record. The automated test suite has not been run.
 
 ## Not implemented yet
 
-- `POST /api/orders/:id/status` and restaurant incoming-order listing
-- Rejection/cancellation refund execution; only refund records/statuses are modeled
-- BullMQ queue producer/worker for `READY` orders and rider offer expiry/retry
+- Rejection/cancellation refund execution; rejection currently records a pending refund but does not contact a provider
+- BullMQ worker to process queued `READY` orders and find eligible riders
 - Rider availability/location APIs and Redis GEO heartbeat/offline filtering
 - Rider offer listing, decline and atomic acceptance endpoints
 - Pickup/delivery status transitions and capacity updates

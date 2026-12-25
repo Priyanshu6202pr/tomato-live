@@ -64,6 +64,69 @@ router.get("/restaurants/:id/menu", async (req, res, next) => {
     }
 });
 
+router.get("/restaurants/:id/orders", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
+    try {
+        const statusParam = req.query.status;
+        const allowedStatuses = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "REJECTED", "CANCELLED"];
+        if (statusParam !== undefined && !allowedStatuses.includes(statusParam)) {
+            return next({
+                status: 422,
+                code: "VALIDATION_ERROR",
+                message: `status must be one of: ${allowedStatuses.join(", ")}`,
+            });
+        }
+
+        const restaurant = await prisma.restaurant.findUnique({
+            where: { id: req.params.id },
+            select: { id: true, userId: true },
+        });
+        if (!restaurant) return next({ status: 404, code: "RESTAURANT_NOT_FOUND", message: "Restaurant not found" });
+        if (req.actor.role !== "ADMIN" && restaurant.userId !== req.actor.id) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot view this restaurant's orders" });
+        }
+
+        const orders = await prisma.order.findMany({
+            where: {
+                restaurantId: restaurant.id,
+                status: statusParam ? statusParam : { in: ["PLACED", "ACCEPTED", "READY", "PICKED_UP"] },
+            },
+            include: {
+                customer: { include: { user: { select: { name: true } } } },
+                payment: { select: { status: true, amount: true, currency: true } },
+                items: true,
+            },
+            orderBy: { createdAt: "asc" },
+            take: 100,
+        });
+
+        return res.json({
+            orders: orders.map((order) => ({
+                id: order.id,
+                status: order.status,
+                total: Number(order.total),
+                delivery_address: order.deliveryAddress,
+                customer_name: order.customer.user.name,
+                payment: order.payment ? {
+                    status: order.payment.status,
+                    amount: Number(order.payment.amount),
+                    currency: order.payment.currency,
+                } : null,
+                items: order.items.map((item) => ({
+                    id: item.id,
+                    menu_item_id: item.menuItemId,
+                    name: item.itemName,
+                    unit_price: Number(item.unitPrice),
+                    quantity: item.quantity,
+                    line_total: Number(item.lineTotal),
+                })),
+                created_at: order.createdAt,
+            })),
+        });
+    } catch (error) {
+        return next(error);
+    }
+});
+
 router.post("/restaurants/:id/menu", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
     try {
         const input = menuItemSchema.parse(req.body);

@@ -213,6 +213,8 @@ Use `lng` for longitude. The evaluator hook creates the matching `User` and prof
 | `DELETE` | `/api/menu-items/:id` | Owner/admin removes menu item |
 | `POST` | `/api/orders` | Customer creates order; requires `Idempotency-Key`; creates pending payment |
 | `GET` | `/api/orders/:id` | Authorized order details; includes `id`, `status`, `total` |
+| `GET` | `/api/restaurants/:id/orders` | Owner/admin lists paid incoming and active orders |
+| `POST` | `/api/orders/:id/status` | Restaurant accepts/rejects or marks accepted order ready |
 | `POST` | `/api/payments/create` | Returns mock payment details for the customer's pending order |
 | `POST` | `/api/payments/webhook` | Verifies raw-body HMAC and marks payment/order successful once |
 
@@ -224,12 +226,10 @@ There is no public admin registration route. Set `ADMIN_NAME`, `ADMIN_EMAIL` and
 
 ## Remaining project API inventory
 
-The remaining routes come from the project brief and five-day plan. Keep evaluator-required paths and methods unchanged.
+The following routes are still to be implemented from the project brief and five-day plan. Keep evaluator-required paths and methods unchanged.
 
 | Day | Method | Endpoint | Purpose |
 |---|---|---|---|
-| 2 | `POST` | `/api/orders/:id/status` | Apply allowed restaurant/order status transition |
-| 2+ | `GET` | `/api/restaurants/:id/orders` | Restaurant's orders (supporting route) |
 | 2+ | `POST` | `/api/orders/:id/cancel` | Cancel when policy permits (supporting route) |
 | 3 | `POST` | `/api/riders/:id/location` | Rider GPS ping; update Redis GEO and heartbeat |
 | 3 | `GET` | `/api/riders/:id/offers` | Return rider offers |
@@ -267,8 +267,8 @@ For the exact `GET /api/riders/:id/offers` response, return `{ "offers": [{ "off
 
 ## Next implementation days
 
-- **Day 2:** Restaurant/menu APIs, order and payment models, idempotent order creation, signed webhook, order state machine.
-- **Day 3:** Rider location and freshness, Redis GEO, BullMQ dispatch, 30-second offers, transactional rider assignment and capacity checks.
+- **Day 2 remaining:** Order cancellation policy and refund-provider workflow.
+- **Day 3:** BullMQ dispatch worker, rider location and freshness, Redis GEO, 30-second offers, transactional rider assignment and capacity checks.
 - **Day 4:** Authenticated live tracking and ETA, database-grounded AI support, delay categories, logs and rate limits.
 - **Day 5:** Race tests, load simulator, OpenAPI docs, CI, deployment notes and final end-to-end walkthrough.
 
