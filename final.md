@@ -1,12 +1,12 @@
 # Tomato Live — Current Implementation
 
-This document describes what is implemented in the repository now, how the current API flow works, and what is still planned. The current slice covers accounts, verification, menus, order creation, mock payment confirmation, restaurant order decisions and queue submission. Rider matching and live tracking are not complete yet.
+This document describes what is implemented in the repository now, how the current API flow works, and what is still planned. The current slice covers accounts, verification, menus, orders, mock payment confirmation, restaurant decisions, BullMQ dispatch, rider offers, rider assignment, delivery completion and an authenticated live map for customers and riders. AI support is out of scope.
 
 ## Stack and local services
 
 - Node.js 24, Express 5, JavaScript
 - PostgreSQL 16 with Prisma 6
-- Redis 7 is available in Docker Compose; READY orders are queued with BullMQ; rider GEO and the queue worker are future work
+- Redis 7 stores rider GEO locations and heartbeats; BullMQ runs the dispatch worker
 - Zod validation, bcryptjs password hashing, JWT bearer tokens
 - API host port: `5001`; PostgreSQL host port: `5433`; Redis host port: `6380`
 
@@ -55,6 +55,7 @@ Authorization: Bearer <JWT>
 | `POST` | `/api/auth/register/rider` | Public | Create rider profile in pending verification state |
 | `POST` | `/api/auth/login` | Public | Check email/password and issue a JWT for any existing role, including seeded admin |
 | `GET` | `/api/auth/me` | Bearer JWT | Return the authenticated user's safe profile |
+| `GET` | `/api/geocode/search?q=...` | Public, cached and rate limited | Search address text and return map coordinates |
 | `POST` | `/api/eval/actors` | Public, gated by env | Create evaluator users and profiles; evaluator actors are approved for test use |
 | `GET` | `/api/admin/verifications/pending` | Admin | List pending restaurant and rider applications |
 | `POST` | `/api/admin/restaurants/:id/verify` | Admin | Approve a restaurant and activate it |
@@ -62,15 +63,28 @@ Authorization: Bearer <JWT>
 | `POST` | `/api/admin/riders/:id/verify` | Admin | Approve a rider |
 | `POST` | `/api/admin/riders/:id/reject` | Admin | Reject and take a rider offline; request body requires a reason |
 | `GET` | `/api/restaurants` | Public | List restaurants that are both active and approved |
+| `GET` | `/api/restaurants/:id` | Public | Return approved restaurant profile and pickup coordinates |
+| `PATCH` | `/api/restaurants/:id` | Restaurant owner or admin | Update restaurant profile and pickup coordinates |
 | `GET` | `/api/restaurants/:id/menu` | Public | Return available items from an active, approved restaurant |
+| `GET` | `/api/restaurants/:id/menu/manage` | Restaurant owner or admin | List all menu items, including unavailable items |
 | `POST` | `/api/restaurants/:id/menu` | Restaurant owner or admin | Add a menu item |
 | `PATCH` | `/api/menu-items/:id` | Owning restaurant or admin | Update a menu item |
 | `DELETE` | `/api/menu-items/:id` | Owning restaurant or admin | Delete a menu item |
 | `POST` | `/api/orders` | Customer | Create an order and pending payment; requires `Idempotency-Key` |
 | `GET` | `/api/orders/:id` | Authorized customer, owning restaurant, assigned rider or admin | Return order, item snapshots and status history; includes `id`, `status`, `total` |
+| `POST` | `/api/orders/:id/cancel` | Owning customer | Cancel before restaurant acceptance; paid orders record a pending refund |
+| `GET` | `/api/orders/:id/tracking` | Authorized customer, owning restaurant, assigned rider or admin | Return pickup/dropoff/rider coordinates, order state, straight-line distance and approximate ETA |
+| `GET` | `/api/orders/:id/track` | Authorized customer, owning restaurant, assigned rider or admin | SSE snapshot and live assignment, location and status events |
 | `GET` | `/api/restaurants/:id/orders` | Owning restaurant or admin | List paid incoming/active orders; optional status filter |
-| `POST` | `/api/orders/:id/status` | Owning restaurant | Accept/reject a paid order or mark an accepted order ready |
+| `POST` | `/api/riders/:id/availability` | Owning rider | Go online/offline and set dispatch availability |
+| `POST` | `/api/riders/:id/location` | Owning rider | Update Redis GEO position and heartbeat |
+| `GET` | `/api/riders/:id/offers` | Owning rider | List unexpired pending delivery offers |
+| `POST` | `/api/riders/:id/offers/:offerId/accept` | Offered rider | Atomically accept offer and create one assignment |
+| `POST` | `/api/riders/:id/offers/:offerId/decline` | Offered rider | Decline and queue the next rider search |
+| `POST` | `/api/orders/:id/status` | Owning restaurant or assigned rider | Restaurant accepts/rejects/marks ready; assigned rider marks picked up/delivered |
+| `GET` | `/api/admin/dispatch/metrics` | Admin | Return queue counts, order/offer status counts, available riders and recent failures |
 | `POST` | `/api/payments/create` | Customer | Return mock payment details for that customer's pending order |
+| `POST` | `/api/payments/mock/confirm` | Customer, development only | Confirm local mock payment without exposing webhook secret |
 | `POST` | `/api/payments/webhook` | Signed provider request | Verify and process `payment.succeeded` once |
 
 ### Register and login examples
@@ -165,7 +179,7 @@ Order request example:
 
 The first order state is `PAYMENT_PENDING`. Repeating the same request with the same customer and idempotency key returns the existing order. Reusing that key for a different request returns `409 IDEMPOTENCY_CONFLICT`.
 
-After payment succeeds, the restaurant reads the order from `GET /api/restaurants/:id/orders`. It can move `PLACED` to `ACCEPTED` or `REJECTED`, then `ACCEPTED` to `READY`. Rejection sets payment to `REFUND_PENDING` and records a pending `Refund`. Marking an order `READY` adds one BullMQ job with a stable order-based job ID. Queue production is implemented; the dispatch worker is not yet implemented.
+After payment succeeds, the restaurant reads the order from `GET /api/restaurants/:id/orders`. It can move `PLACED` to `ACCEPTED` or `REJECTED`, then `ACCEPTED` to `READY`. Rejection sets payment to `REFUND_PENDING` and records a pending `Refund`. Marking an order `READY` adds a BullMQ job; the worker now finds nearby riders and creates a timed offer.
 
 ### Mock payment flow
 
@@ -233,11 +247,107 @@ After the `READY` transaction commits, the API adds a BullMQ job to the `tomato-
 - Stable job ID: `dispatch-<orderId>` so repeated `READY` updates reuse a retained job instead of adding another
 - Retry policy: five attempts with exponential backoff
 
-If Redis enqueue fails, the route responds with `503 DISPATCH_ENQUEUE_FAILED`. The order stays `READY`; the restaurant can retry the same `READY` request after Redis recovers. `ioredis` is installed as BullMQ's required connection dependency. The queue producer is implemented, but there is no worker consuming jobs yet, so these jobs wait until the dispatch-worker slice is built.
+If Redis enqueue fails, the route responds with `503 DISPATCH_ENQUEUE_FAILED`. The order stays `READY`; the restaurant can retry the same `READY` request after Redis recovers. `ioredis` is installed as BullMQ's required connection dependency. The worker and rider flow are described in the next section.
 
 ### Verification for this slice
 
-The Docker image rebuilt successfully. A local smoke flow verified `PLACED -> ACCEPTED -> READY`, confirmed the `READY` response reports a queued job, and confirmed the restaurant order list contains the updated state. A second paid order was rejected and returned a pending refund record. The automated test suite has not been run.
+The initial Docker image rebuilt successfully. A local smoke flow verified `PLACED -> ACCEPTED -> READY`, confirmed the `READY` response reports a queued job, and confirmed the restaurant order list contains the updated state. A second paid order was rejected and returned a pending refund record. The automated test suite has not been run.
+
+## 5th commit — Rider dispatch and delivery lifecycle
+
+This slice adds the BullMQ consumer, rider location and availability APIs, expiring rider offers, safe assignment, and rider delivery status changes.
+
+### Worker and nearby rider selection
+
+Docker Compose starts `tomato-dispatch-worker` alongside the API. The worker consumes the `tomato-dispatch` queue. For each `dispatch-ready-order` or `dispatch-next-rider` job, it:
+
+1. Confirms the order is still `READY` and has no assignment.
+2. Uses Redis `GEOSEARCH` to find riders within `DISPATCH_RADIUS_KM` of the restaurant (default 10 km), nearest first.
+3. Filters candidates against Postgres approval, online/available state, capacity and prior offers for this order.
+4. Requires a recent Redis heartbeat (default freshness: 60 seconds).
+5. Creates one `PENDING` `RiderOffer` with a 30-second expiry and schedules its expiry job.
+
+`RIDER_OFFER_TTL_SECONDS`, `RIDER_OFFLINE_AFTER_SECONDS`, `RIDER_LOCATION_TTL_SECONDS`, and `DISPATCH_RADIUS_KM` can be set in `.env`. No eligible rider makes the dispatch job retry using the queue's five-attempt exponential backoff. A worker recovery sweep also requeues unmatched `READY` orders every 30 seconds. Admins can inspect queue and dispatch counts at `GET /api/admin/dispatch/metrics`.
+
+### Rider APIs
+
+All rider endpoints require the rider JWT and the rider profile ID belonging to that JWT. Only an approved rider can go online. Availability is kept false when the rider is offline or at capacity. A location ping requires an approved, online rider, writes longitude/latitude to Redis GEO, refreshes the heartbeat key, and updates `Rider.lastSeenAt`.
+
+`GET /api/riders/:id/offers` returns only pending offers whose expiry is still in the future, in the required shape:
+
+```json
+{ "offers": [{ "offer_id": "offer-uuid", "order_id": "order-uuid", "expires_at": "..." }] }
+```
+
+The offer can be accepted or declined with:
+
+```http
+POST /api/riders/:id/offers/:offerId/accept
+POST /api/riders/:id/offers/:offerId/decline
+```
+
+Accept locks the order and rider rows, checks offer expiry, order state, rider approval/availability/capacity and creates the unique `DeliveryAssignment` in one transaction. The accepted offer supersedes other pending offers for the same order. Decline marks the offer and queues the next search. Expiry marks a still-pending offer `EXPIRED` and queues the next search. A unique `(orderId, riderId)` constraint prevents offering an order to the same rider twice.
+
+### Pickup and delivery
+
+The assigned rider uses the existing order status endpoint:
+
+```json
+{ "status": "PICKED_UP" }
+```
+
+then:
+
+```json
+{ "status": "DELIVERED" }
+```
+
+The server checks assignment ownership and enforces `READY -> PICKED_UP -> DELIVERED`. It updates assignment timestamps and status history. On delivery it decrements the rider's active order count and restores availability if the rider is still online, approved and below capacity. Restaurant transitions remain `PLACED -> ACCEPTED/REJECTED -> READY`.
+
+## 6th commit — Customer and rider live map
+
+The backend now publishes tracking events through Redis Pub/Sub and serves an authenticated map page at `/tracking`. The page uses the customer or rider bearer token in an Authorization header; it does not put the token in the URL.
+
+### Basic role frontends
+
+Express serves the basic browser portals at `/customer`, `/restaurant`, and `/rider`, plus `/admin` so the flow can be tested without Postman. Customer can browse approved restaurants and menus, keep a one-restaurant cart, select an address, create an order and confirm mock payment in local development. Restaurant can manage menu items and process incoming orders; it polls the incoming-order endpoint every five seconds and displays a new-order notice. Rider can go online, share browser GPS, poll offers, accept/decline and complete pickup/delivery. Admin uses the seeded account to approve new restaurant and rider registrations.
+
+The address search endpoint is `GET /api/geocode/search?q=...`. It is an explicit user-triggered search, cached in Redis and globally paced before calling Nominatim. The geocoder URL and identifying User-Agent are configurable through `GEOCODER_SEARCH_URL` and `GEOCODER_USER_AGENT`. The local customer checkout uses `POST /api/payments/mock/confirm`; it returns `404` in production and never exposes the webhook secret to browser code.
+
+### Tracking APIs and events
+
+`GET /api/orders/:id/tracking` returns an authorized snapshot containing order status, pickup/dropoff coordinates, assignment details and the rider's fresh position. It includes a straight-line distance and a speed-based ETA after a rider location has been received. The ETA is an estimate; road routing is not connected.
+
+`GET /api/orders/:id/track` streams an initial `snapshot`, then `assignment.created`, `rider.location`, and `order.status` events. The server sends heartbeat comments and closes the Redis subscriber when the client disconnects. Customer, assigned rider, owning restaurant and admin can view the order stream.
+
+Rider location pings update Redis GEO and the last-seen key, then publish rider coordinates for every active assignment. Payment success and order state changes publish status events. Browser map links use `/tracking?orderId=<order-id>`; rider view supports online/location sharing, offer accept/decline, pickup and delivery controls.
+
+### Order location requirements
+
+Order creation requires `delivery_lat` and `delivery_lng`. Restaurants need pickup coordinates for dispatch and map display. Restaurant owners and admins can read details with `GET /api/restaurants/:id` and update profile/pickup coordinates with `PATCH /api/restaurants/:id`. If an older restaurant has no pickup location, update it before creating an order.
+
+The map uses Leaflet and OpenStreetMap standard tiles with attribution. The [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/) applies; configure a production tile provider before scaling traffic.
+
+### Rate limits
+
+Redis-backed fixed-window limits are applied to login (10/minute per IP), order creation (10/minute per account), and rider location (15/minute per rider). A rejected request returns `429 RATE_LIMITED`, `Retry-After`, and rate-limit headers.
+
+### Verification status
+
+The current implementation has not yet been built or exercised end to end in Docker because the Docker daemon is unavailable in this environment. JavaScript syntax, Compose configuration and `git diff --check` can be checked without the services, but the migration, map, SSE and worker flow need a live run before they can be called verified.
+
+### Local setup and review
+
+Start both API and worker with:
+
+```sh
+docker compose up --build -d
+docker compose logs -f dispatch-worker
+```
+
+Apply the new migration to an existing local database with `docker compose exec api npx prisma migrate deploy`. The Postman collection now has an implemented Rider dispatch folder with availability, location, offer list/accept/decline, pickup and delivery requests.
+
+The schema migration adds a unique rider/order offer index. No automated test suite was added or run for this slice.
 
 ## Database models currently defined
 
@@ -246,7 +356,7 @@ The Docker image rebuilt successfully. A local smoke flow verified `PLACED -> AC
 - `Payment`, `PaymentWebhookEvent`, `Refund`
 - `RiderOffer`, `DeliveryAssignment`
 
-Enums cover user roles, restaurant/rider verification, order state, payment state, offers, assignments and refunds. Restaurant/rider verification stores the reviewer ID, review timestamp and rejection reason. Order item rows retain the original item name and price even if the menu changes later. A unique customer/idempotency-key constraint prevents duplicate orders. An order has one payment and at most one delivery assignment record. Redis GEO, when implemented, will hold high-frequency rider coordinates.
+Enums cover user roles, restaurant/rider verification, order state, payment state, offers, assignments and refunds. Restaurant/rider verification stores the reviewer ID, review timestamp and rejection reason. Order item rows retain the original item name and price even if the menu changes later. A unique customer/idempotency-key constraint prevents duplicate orders. An order has one payment and at most one delivery assignment record; an order/rider pair can have at most one offer. Redis GEO stores high-frequency rider coordinates.
 
 The Prisma schema is in [`prisma/schema.prisma`](prisma/schema.prisma); the current migration is under [`prisma/migrations`](prisma/migrations).
 
@@ -270,20 +380,26 @@ The API uses `401` for missing/invalid authentication, `403` for a role/ownershi
 
 ```sh
 docker compose up --build -d
+docker compose exec api npx prisma migrate deploy
 docker compose exec api npm run prisma:seed
+docker compose logs -f dispatch-worker
 ```
 
-The image built and Prisma Client generated. The expanded schema migration was applied to the local Compose PostgreSQL database, and the admin seed completed. Admin login returned `200` with role `ADMIN`. Local smoke flows verified order/payment confirmation; restaurant acceptance and `READY` queue insertion; restaurant order listing; and rejection with a pending refund record. The automated test suite has not been run.
+The prior image build and Prisma Client generation succeeded. The initial expanded schema migration was applied to the local Compose PostgreSQL database, and the admin seed completed. Admin login returned `200` with role `ADMIN`. Local smoke flows verified order/payment confirmation; restaurant acceptance and `READY` queue insertion; restaurant order listing; and rejection with a pending refund record. Rider dispatch implementation is now in place; its full Redis/worker/API end-to-end flow still needs a live smoke run. The automated test suite has not been run.
 
-## Not implemented yet
+For the rider-dispatch update, JavaScript syntax checks, `docker compose config`, and `git diff --check` passed. Starting the updated stack was blocked because the Docker daemon socket was unavailable, so the new migration and rider/worker flow have not been run against the local database yet. The successful Docker build and smoke-flow statements above refer to the earlier restaurant/payment slice.
 
-- Rejection/cancellation refund execution; rejection currently records a pending refund but does not contact a provider
-- BullMQ worker to process queued `READY` orders and find eligible riders
-- Rider availability/location APIs and Redis GEO heartbeat/offline filtering
-- Rider offer listing, decline and atomic acceptance endpoints
-- Pickup/delivery status transitions and capacity updates
-- SSE order tracking, distance/ETA calculation and live event delivery
-- AI support endpoint and delay classification
-- OpenAPI/Swagger at `/docs`, simulator, race/load tests, rate limiting and CI
+## Remaining work (excluding AI support)
 
-The core evaluator route names and response shapes remain in `architecture/tomato_live_5_day_commit_plan.md`. Do not treat the existence of dispatch models as evidence that dispatch behavior is implemented.
+- Refund provider execution; paid rejection/cancellation currently records a pending refund
+- Road-based route distance and ETA; current estimate is straight-line distance divided by configured speed
+- Alerts for long-running/unassigned orders; recovery requeue and admin metrics are implemented
+- OpenAPI/Swagger at `/docs`, load simulator, race/integration tests, CI and production deployment steps
+
+The core evaluator route names and response shapes remain in `architecture/tomato_live_5_day_commit_plan.md`. The runtime verification of the current dispatch and map changes is still pending.
+
+### API and Postman coverage
+
+All routes currently implemented in `src/modules` are represented in `Tomato-Live-Day-1.postman_collection.json`, including restaurant location updates, customer cancellation, dispatch metrics, tracking snapshot/SSE, rider availability/location/offers, and pickup/delivery. The remaining planned requests are AI support and `/docs`.
+
+The dispatch code is implemented, but it still needs a live Docker run to verify the worker, new migration, and complete rider handoff end to end.

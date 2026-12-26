@@ -31,7 +31,7 @@ function errorHandler(error, req, res, next) {
     return res.status(status).json({
         error: {
             code: error.code || "INTERNAL_SERVER_ERROR",
-            message: status >= 500 ? "An unexpected error occurred" : error.message,
+            message: status >= 500 && process.env.NODE_ENV === "production" ? "An unexpected error occurred" : error.message,
             ...(error.details ? { details: error.details } : {}),
         },
     });

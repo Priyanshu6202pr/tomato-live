@@ -29,3 +29,4 @@ dispatchQueue.on("error", (error) => {
 });
 
 module.exports = dispatchQueue;
+module.exports.redisConnection = redisConnection;

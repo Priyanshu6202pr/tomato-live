@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tomato Live · Customer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><link rel="stylesheet" href="/dashboard.css">
+</head>
+<body data-role="customer">
+  <header class="nav"><a class="brand" href="/customer"><span class="brand-mark">T</span><span>tomato<span>live</span></span></a><nav class="nav-links"><a class="active" href="/customer">Customer</a><a href="/restaurant">Restaurant</a><a href="/rider">Rider</a><a href="/admin">Admin</a></nav><button id="logout" class="nav-button hidden">Log out</button></header>
+  <main class="page">
+    <section id="auth" class="card auth-card">
+      <div class="eyebrow">CUSTOMER ACCOUNT</div><h1 id="authTitle">Sign in to order</h1>
+      <form id="authForm" class="stack">
+        <div id="nameField" class="field hidden"><label for="name">Name</label><input id="name" class="input" autocomplete="name"></div>
+        <div class="field"><label for="email">Email</label><input id="email" class="input" type="email" required autocomplete="email"></div>
+        <div class="field"><label for="password">Password</label><input id="password" class="input" type="password" required minlength="8" autocomplete="current-password"></div>
+        <button id="authSubmit" class="button" type="submit">Sign in</button>
+      </form>
+      <p id="authMessage" class="message"></p><div class="auth-switch"><span id="authSwitchText">New to Tomato Live?</span> <button id="toggleAuth" class="link-button" type="button">Create account</button></div>
+    </section>
+    <section id="app" class="hidden">
+      <div class="heading"><div><div class="eyebrow">CUSTOMER</div><h1>What sounds good?</h1><p>Choose a restaurant, build your cart and follow your delivery live.</p></div><span id="accountName" class="pill"></span></div>
+      <div class="layout">
+        <aside class="controls stack">
+          <section class="card"><div class="section-title"><h2>Restaurants near you</h2><button id="refreshRestaurants" class="button secondary small">Refresh</button></div><div id="restaurants" class="restaurant-list"><div class="empty">Loading restaurants…</div></div></section>
+          <section class="card"><div class="section-title"><h2 id="menuTitle">Menu</h2></div><div id="menu" class="menu-list"><div class="empty">Choose a restaurant to view its menu.</div></div></section>
+          <section class="card"><h2>Your cart</h2><div id="cart"><div class="empty">Your cart is empty.</div></div><div id="cartTotal" class="total hidden"></div><button id="checkout" class="button" type="button" style="width:100%;margin-top:12px" disabled>Place and pay</button><p id="checkoutMessage" class="message"></p></section>
+          <section class="card"><h2>Delivery address</h2><p class="subtle">Search for an address or open the map to choose a delivery point. Restaurant locations appear on the map.</p><div class="map-search"><input id="addressQuery" class="input" placeholder="Search an address or place"><button id="searchAddress" class="button secondary" type="button">Search</button></div><div id="addressResults" class="map-search-results"></div><button id="openDeliveryMap" class="button secondary" type="button">Choose delivery point on map</button><div id="selectedAddress" class="success hidden"></div></section>
+          <section class="card"><div class="section-title"><h2>Current order</h2><button id="refreshOrder" class="button secondary small hidden">Refresh</button></div><div id="orderStatus" class="empty">Place an order to see delivery status.</div><div id="trackingMetrics" class="tracking-summary hidden"></div></section>
+        </aside>
+        <section id="customerMapCard" class="card map-card hidden"><div class="section-title"><div><div class="eyebrow">PICKUP AND DELIVERY</div><h2>Choose your dropoff point</h2></div><button id="useLocation" class="button secondary small" type="button">Use my location</button></div><div id="customerMap" class="map" aria-label="Restaurant and delivery location map"></div><div class="map-legend"><span class="legend-item"><i class="legend-dot" style="background:#e89b31"></i>Restaurants</span><span class="legend-item"><i class="legend-dot" style="background:#db5b4d"></i>Your delivery point</span><span class="legend-item"><i class="legend-dot" style="background:#2d83cb"></i>Your rider</span></div><p class="fineprint">Map tiles © OpenStreetMap contributors · Address search is user-triggered and rate limited.</p></section>
+      </div>
+    </section>
+  </main>
+  <div id="toast" class="toast hidden"></div>
+  <footer><a href="/tracking">Open live tracking</a> · Map tiles © OpenStreetMap contributors · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">Report a map issue</a></footer>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script src="/dashboard-common.js"></script><script src="/customer.js"></script>
+</body>
+</html>

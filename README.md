@@ -1,275 +1,132 @@
-# Tomato Live — Backend Foundation and Order/Payment Slice
+# Tomato Live — Ordering, Dispatch and Live Delivery Tracking
 
-Tomato Live is a backend for food ordering, restaurant preparation, rider dispatch and live delivery tracking. This document records the Day 1 scope from the five-day plan and gives the implementation contract for the foundation: local services, database actors, authentication, validation and health checks.
+Tomato Live is a food delivery backend with a small browser map for customer and rider tracking. The non-AI path covers account verification, menus, customer orders, mock payment confirmation, restaurant preparation, rider dispatch, pickup and delivery.
 
-## Day 1 outcome
+## End-to-end flow
 
-The current implementation includes the Day 1 actor/auth foundation plus restaurant menu, idempotent order creation and mock payment confirmation. Start the API, PostgreSQL and Redis with Docker Compose, apply Prisma migrations, and seed the initial admin account.
+1. Customer registers, browses approved restaurants and menus, then creates an order with delivery coordinates and an `Idempotency-Key`.
+2. The payment endpoint returns mock payment details. A signed `payment.succeeded` webhook changes the order to `PLACED`.
+3. The restaurant accepts or rejects the paid order. An accepted order moves to `READY` when preparation is complete.
+4. BullMQ dispatches the order. The worker uses Redis GEO and heartbeat freshness to offer it to a nearby approved, available rider for 30 seconds.
+5. Rider accepts the offer. Assignment is transactional and checked against rider capacity. Declined and expired offers move to the next candidate; a worker recovery sweep retries unmatched READY orders.
+6. The rider shares browser GPS and marks `PICKED_UP`, then `DELIVERED`. Delivery releases capacity.
+7. Customer and rider open the live map. Authorized SSE updates carry assignment, order status and rider location. The first ETA uses straight-line distance and configured speed.
 
-Dispatch workers, rider location/offer APIs, order status transitions, live tracking and AI support remain planned work.
+AI support is outside this implementation scope. See [final.md](final.md) for the current implementation record and remaining engineering work.
 
-## Stack and structure
+## Stack
 
-- Node.js, Express and JavaScript
-- PostgreSQL with Prisma
-- Redis for later location and dispatch work
-- Zod request validation
-- JWT authentication and bcrypt password hashing
-- Docker Compose for local services
+- Node.js, Express, Prisma and PostgreSQL
+- Redis GEO and Pub/Sub, plus BullMQ
+- JWT bearer authentication, bcrypt password hashing and Zod validation
+- Leaflet browser map with OpenStreetMap tiles for local/demo use
 
-Suggested structure as modules are added:
+## Run locally
 
-```text
-src/
-  app.js
-  config/             # database, Redis, environment, logger
-  middleware/         # authentication, roles, errors, validation
-  modules/
-    auth/
-    users/
-    restaurants/
-    riders/
-    menu/
-  utils/
-prisma/
-tests/
-```
-
-## Local setup
-
-### Prerequisites
-
-- Docker Desktop with Compose
-- Node.js 24 or compatible current LTS, plus npm, for running commands outside Docker
-
-### Environment
-
-Create `.env` from this template. Keep `.env` local; commit `.env.example` with placeholders only.
-
-```dotenv
-NODE_ENV=development
-PORT=5000
-DATABASE_URL=postgresql://postgres:postgres@postgres:5432/tomato_live
-REDIS_URL=redis://redis:6379
-JWT_SECRET=replace_with_a_long_random_secret
-JWT_EXPIRES_IN=1d
-ENABLE_EVAL_ENDPOINTS=true
-ADMIN_NAME=Tomato Live Admin
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=replace_with_a_long_unique_password
-```
-
-The database hostnames `postgres` and `redis` are Compose service names and are correct from inside the API container. For commands run directly on the host, use `localhost:5433` for PostgreSQL and `localhost:6380` for Redis.
-
-### Start services and prepare the database
+Create `.env` from `.env.example`, set a private `JWT_SECRET` and admin password, then start Docker Desktop and run:
 
 ```sh
 docker compose up --build -d
-docker compose exec api npx prisma migrate dev --name init
-docker compose exec api npx prisma generate
+docker compose exec api npx prisma migrate deploy
 docker compose exec api npm run prisma:seed
 docker compose ps
 ```
 
-The seed command creates or updates the single admin account from `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Set a strong password in your local `.env` first. Admins do not register through a public API; they sign in through `POST /api/auth/login` like other users, then use the returned JWT for admin-only endpoints. The current project has the seed and login foundation; the admin verification routes are part of the later implementation plan.
+Portals:
 
-The API is exposed at `http://localhost:5001`; PostgreSQL is exposed at `localhost:5433` and Redis at `localhost:6380`. Check the service output with:
+- `http://localhost:5001/customer` — browse restaurants, build a cart, choose a delivery point, pay in local mock mode and track delivery
+- `http://localhost:5001/restaurant` — register/login, manage menus and process paid incoming orders
+- `http://localhost:5001/rider` — register/login, go online, share GPS, accept offers and finish delivery
+- `http://localhost:5001/admin` — use the seeded admin account to approve restaurants and riders
+- `http://localhost:5001` — portal chooser
+
+Services:
+
+- API and browser map: `http://localhost:5001`
+- PostgreSQL: `localhost:5433`
+- Redis: `localhost:6380`
+- Map: `http://localhost:5001/tracking?orderId=<order-id>`
+
+Inspect logs:
 
 ```sh
 docker compose logs -f api
+docker compose logs -f dispatch-worker
 ```
 
-This Compose setup runs the code baked into the API image. Rebuild after source changes with `docker compose up --build -d`.
+The seed command creates or updates the one admin from `.env`. There is no public admin registration endpoint. Log in with `POST /api/auth/login` and use the returned admin JWT for admin routes. The mock payment confirmation route is available outside production; production checkout must use the signed payment webhook.
 
-## Data model
+When developing outside Docker, use the matching host database and Redis URLs instead of Compose service hostnames. The API image runs `prisma generate`; apply committed migrations with `npx prisma migrate deploy` before using the updated schema.
 
-`User` is the identity record; `Customer`, `Restaurant` and `Rider` are one-to-one role profiles. Admins are users with role `ADMIN`, created by the seed command rather than public registration. Restaurants and riders carry verification status and reviewer audit fields. Restaurant menus use `MenuItem` rows with decimal prices.
+## Browser live map
 
-The schema includes `Order` and `OrderItem` with immutable item and price snapshots; `OrderStatusHistory`; `Payment`; deduplicated `PaymentWebhookEvent`; `Refund`; and the dispatch models `RiderOffer` and `DeliveryAssignment`. Each order stores a customer-scoped idempotency key and request hash. Current rider coordinates belong in Redis GEO rather than a high-frequency PostgreSQL table.
+Open `/tracking?orderId=<order-id>`, choose Customer or Rider, and paste the matching bearer token. The token remains in page memory and is sent in the `Authorization` header.
 
-See [prisma/schema.prisma](/Users/priyanshuprince/Desktop/tomato-live/prisma/schema.prisma) for the authoritative schema. Prices are loaded from PostgreSQL and calculated server-side; client-supplied totals are never trusted.
+- Customer view shows restaurant pickup, delivery point, rider location, order state, approximate distance and ETA.
+- Rider view can go online, share browser GPS about every five seconds, accept or decline offers, and mark pickup and delivery.
+- The rider and customer see the same order map after assignment. Browser GPS works on localhost or an HTTPS origin.
+- The initial ETA is a straight-line estimate, not road-routing time.
 
-## API conventions
+The page uses OpenStreetMap standard tiles with attribution. Address search is an explicit user action, is cached, and is globally rate limited; it is not autocomplete. Follow the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/) and [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) and select suitable providers before production-scale traffic.
 
-- Prefix product APIs with `/api`.
-- Use JSON request/response bodies. Payment signature verification uses the exact raw JSON bytes captured before parsing.
-- Require a bearer JWT for authenticated routes. Derive the actor ID and role from the verified token; do not accept a caller's role as authority.
-- Use `401` for missing/invalid authentication, `403` for a valid identity without permission, `404` for missing resources, `409` for state or uniqueness conflicts, and `422` for invalid request fields.
-- Keep errors consistent, for example:
+## API overview
 
-```json
-{
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "Request validation failed",
-    "details": [{ "field": "email", "message": "Invalid email" }]
-  }
-}
-```
+Authenticated routes use `Authorization: Bearer <JWT>`.
 
-## Day 1 endpoints
-
-These are the routes to implement and prove on Day 1.
-
-| Method | Endpoint | Auth | Purpose |
-|---|---|---|---|
-| `GET` | `/health` | Public | Liveness check; return `200` and service status. |
-| `POST` | `/api/auth/register` | Public | Validate and create a normal customer account; hash password; return a safe user profile and token. |
-| `POST` | `/api/auth/login` | Public | Verify credentials and issue a signed JWT. |
-| `GET` | `/api/auth/me` | Bearer JWT | Return the authenticated user's ID, name, email and role. |
-| `POST` | `/api/eval/actors` | Gated | Create the requested number of test actors and return the required IDs/tokens. |
-
-### Register
-
-`POST /api/auth/register`
-
-```json
-{
-  "name": "Asha Kumar",
-  "email": "asha@example.com",
-  "password": "a-long-password"
-}
-```
-
-The public registration endpoint creates a `CUSTOMER`. Do not allow public callers to register themselves as `ADMIN`, `RESTAURANT` or `RIDER`. Return `201` with a safe user object and JWT; never return `passwordHash`.
-
-### Login
-
-`POST /api/auth/login`
-
-```json
-{
-  "email": "asha@example.com",
-  "password": "a-long-password"
-}
-```
-
-Successful response shape:
-
-```json
-{
-  "token": "jwt-token",
-  "user": {
-    "id": "user-id",
-    "name": "Asha Kumar",
-    "email": "asha@example.com",
-    "role": "CUSTOMER"
-  }
-}
-```
-
-### Current actor
-
-`GET /api/auth/me` with `Authorization: Bearer <token>` returns the safe profile for the token subject. Invalid or expired tokens return `401`.
-
-### Evaluator actor factory
-
-Enable only when `ENABLE_EVAL_ENDPOINTS=true`. When disabled, the route should not be exposed (or should return `404`). Never enable this hook on a public production deployment without deliberate protection.
-
-`POST /api/eval/actors`
-
-```json
-{
-  "riders": 100,
-  "restaurants": 10,
-  "customers": 200,
-  "near": { "lat": 25.5941, "lng": 85.1376 },
-  "rider_capacity": 2
-}
-```
-
-Required response keys and item fields:
-
-```json
-{
-  "riders": [{ "id": "rider-id", "token": "jwt", "capacity": 2 }],
-  "restaurants": [{ "id": "restaurant-id", "token": "jwt" }],
-  "customers": [{ "id": "customer-id", "token": "jwt" }]
-}
-```
-
-Use `lng` for longitude. The evaluator hook creates the matching `User` and profile records, hashes generated passwords even if test actors do not log in with them, and signs tokens using the same JWT configuration as normal login.
-
-## Endpoints implemented so far
-
-| Method | Endpoint | Notes |
+| Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/health` | API liveness |
-| `POST` | `/api/auth/register` | Customer registration |
-| `POST` | `/api/auth/register/restaurant` | Restaurant owner registration; pending approval |
-| `POST` | `/api/auth/register/rider` | Rider registration; pending approval |
-| `POST` | `/api/auth/login` | Login for customer, restaurant, rider or seeded admin |
-| `GET` | `/api/auth/me` | Current user from bearer token |
-| `POST` | `/api/eval/actors` | Gated evaluator actor factory |
-| `GET` | `/api/admin/verifications/pending` | Admin-only pending applications |
-| `POST` | `/api/admin/restaurants/:id/verify` | Admin approves restaurant |
-| `POST` | `/api/admin/restaurants/:id/reject` | Admin rejects restaurant with reason |
-| `POST` | `/api/admin/riders/:id/verify` | Admin approves rider |
-| `POST` | `/api/admin/riders/:id/reject` | Admin rejects rider with reason |
-| `GET` | `/api/restaurants` | Browse approved and active restaurants |
+| `POST` | `/api/auth/register` | Register customer |
+| `POST` | `/api/auth/register/restaurant` | Register restaurant, pending admin approval |
+| `POST` | `/api/auth/register/rider` | Register rider, pending admin approval |
+| `POST` | `/api/auth/login` | Login for all account roles |
+| `GET` | `/api/auth/me` | Read authenticated user and role-profile ID |
+| `GET` | `/api/geocode/search?q=...` | Search an address for map selection |
+| `POST` | `/api/eval/actors` | Gated evaluator fixture creation |
+| `GET` | `/api/admin/verifications/pending` | List pending applications |
+| `POST` | `/api/admin/restaurants/:id/verify` | Approve restaurant |
+| `POST` | `/api/admin/restaurants/:id/reject` | Reject restaurant with reason |
+| `POST` | `/api/admin/riders/:id/verify` | Approve rider |
+| `POST` | `/api/admin/riders/:id/reject` | Reject rider with reason |
+| `GET` | `/api/admin/dispatch/metrics` | Queue, order, offer and rider dispatch metrics |
+| `GET` | `/api/restaurants` | Browse approved restaurants |
+| `GET` | `/api/restaurants/:id` | Restaurant detail and pickup coordinates |
+| `PATCH` | `/api/restaurants/:id` | Owner/admin edits restaurant profile/location |
 | `GET` | `/api/restaurants/:id/menu` | Browse available menu items |
+| `GET` | `/api/restaurants/:id/menu/manage` | Owner/admin reads all menu items, including unavailable ones |
 | `POST` | `/api/restaurants/:id/menu` | Owner/admin adds menu item |
 | `PATCH` | `/api/menu-items/:id` | Owner/admin updates menu item |
-| `DELETE` | `/api/menu-items/:id` | Owner/admin removes menu item |
-| `POST` | `/api/orders` | Customer creates order; requires `Idempotency-Key`; creates pending payment |
-| `GET` | `/api/orders/:id` | Authorized order details; includes `id`, `status`, `total` |
-| `GET` | `/api/restaurants/:id/orders` | Owner/admin lists paid incoming and active orders |
-| `POST` | `/api/orders/:id/status` | Restaurant accepts/rejects or marks accepted order ready |
-| `POST` | `/api/payments/create` | Returns mock payment details for the customer's pending order |
-| `POST` | `/api/payments/webhook` | Verifies raw-body HMAC and marks payment/order successful once |
+| `DELETE` | `/api/menu-items/:id` | Owner/admin deletes menu item |
+| `POST` | `/api/orders` | Create order and pending payment; requires idempotency key and delivery coordinates |
+| `GET` | `/api/orders/:id` | Read authorized order, assignment and tracking URL |
+| `POST` | `/api/orders/:id/cancel` | Customer cancels before restaurant acceptance |
+| `POST` | `/api/orders/:id/status` | Restaurant accepts/rejects/marks ready; assigned rider marks pickup/delivery |
+| `GET` | `/api/orders/:id/tracking` | Authorized map snapshot, rider position and estimate |
+| `GET` | `/api/orders/:id/track` | Authenticated SSE stream |
+| `POST` | `/api/payments/create` | Get mock payment details |
+| `POST` | `/api/payments/mock/confirm` | Development-only authenticated mock checkout confirmation |
+| `POST` | `/api/payments/webhook` | Verify signed payment success and update order once |
+| `POST` | `/api/riders/:id/availability` | Rider availability |
+| `POST` | `/api/riders/:id/location` | Rider GPS ping to Redis GEO and live tracking |
+| `GET` | `/api/riders/:id/offers` | Read unexpired rider offers |
+| `POST` | `/api/riders/:id/offers/:offerId/accept` | Accept offer and assign order atomically |
+| `POST` | `/api/riders/:id/offers/:offerId/decline` | Decline offer and queue another rider search |
 
-Order creation reads item prices from PostgreSQL and snapshots item names/prices. The webhook requires `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>` over `<t>.<raw request body>` and deduplicates provider event IDs.
+The complete request examples and variables are in [Tomato-Live-Day-1.postman_collection.json](Tomato-Live-Day-1.postman_collection.json).
 
-### Admin login
+## Dispatch configuration
 
-There is no public admin registration route. Set `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, then run `docker compose exec api npm run prisma:seed`. The admin uses the same `POST /api/auth/login` route and receives an `ADMIN` JWT. Verification endpoints require that token.
+Set these optional variables in `.env` (defaults shown in `.env.example`):
 
-## Remaining project API inventory
+- `DISPATCH_RADIUS_KM=10`
+- `RIDER_OFFER_TTL_SECONDS=30`
+- `RIDER_LOCATION_TTL_SECONDS=90`
+- `RIDER_OFFLINE_AFTER_SECONDS=60`
+- `ESTIMATED_RIDER_SPEED_KMH=20`
 
-The following routes are still to be implemented from the project brief and five-day plan. Keep evaluator-required paths and methods unchanged.
+Only approved online riders with fresh coordinates and capacity receive offers. Rider GPS must be sent around every five seconds during delivery. The API limits login, order creation and location ingestion with Redis-backed rate limits.
 
-| Day | Method | Endpoint | Purpose |
-|---|---|---|---|
-| 2+ | `POST` | `/api/orders/:id/cancel` | Cancel when policy permits (supporting route) |
-| 3 | `POST` | `/api/riders/:id/location` | Rider GPS ping; update Redis GEO and heartbeat |
-| 3 | `GET` | `/api/riders/:id/offers` | Return rider offers |
-| 3 | `POST` | `/api/riders/:id/offers/:offerId/accept` | Accept offer atomically |
-| 3 | `POST` | `/api/riders/:id/offers/:offerId/decline` | Decline offer (supporting route) |
-| 3 | `POST` | `/api/riders/:id/availability` | Change rider availability (supporting route) |
-| 4 | `GET` | `/api/orders/:id/track` | Authenticated SSE order tracking stream |
-| 4 | `POST` | `/api/support/ask` | Grounded customer order support |
-| 4 | `GET` | `/api/admin/dispatch/metrics` | Operational dispatch metrics (supporting route) |
-| 5 | `GET` | `/docs` | OpenAPI / Swagger UI |
+## Data and limitations
 
-For the exact `GET /api/riders/:id/offers` response, return `{ "offers": [{ "offer_id": "offer-id", "order_id": "order-id" }] }`. `GET /api/orders/:id` must contain at least `{ "id": "order-id", "status": "PLACED", "total": 499 }`. For payment webhook signature, raw-body handling, state transitions, dispatch invariants and SSE event format, follow `architecture/tomato_live_5_day_commit_plan.md` exactly.
+Prisma models include users and role profiles, restaurants, menu items, orders and item snapshots, status history, payments and webhook events, refunds, rider offers and delivery assignments. Payment is a mock provider integration. Paid-order cancellation/rejection records a pending refund; an external refund provider is not connected.
 
-## Day 1 security and correctness checklist
-
-- Validate input with Zod before database writes; reject unknown/invalid values clearly.
-- Hash passwords with bcrypt (a suitable work factor such as 12) and compare hashes on login.
-- Sign JWTs with `JWT_SECRET`, set expiry using `JWT_EXPIRES_IN`, and include only the user ID and role as trusted claims.
-- Do not log passwords, JWTs or secrets; do not serialize password hashes in responses.
-- Enforce role and resource ownership in middleware/controllers; a role in the request body is never authorization.
-- Use database uniqueness for email and catch duplicate-email conflicts cleanly.
-- Gate `/api/eval/actors` behind `ENABLE_EVAL_ENDPOINTS`.
-- Ignore `.env` in Git and keep `.env.example` free of real credentials.
-- Use one error middleware so validation, authentication and unexpected failures have predictable response shapes.
-
-## Day 1 completion proof
-
-1. Start Compose and apply the migration.
-2. Register a customer and log in; confirm the returned token works at `/api/auth/me`.
-3. Confirm the database contains a password hash, not the submitted password.
-4. Call `/api/eval/actors` with a small request and verify all three actor arrays include IDs and tokens.
-5. Use a returned token at `/api/auth/me` and verify the role is correct.
-6. Verify a missing/invalid token returns `401`, a disallowed role returns `403`, and malformed input uses the standard error format.
-7. Verify `GET /health` returns `200`, and `docker compose ps` shows API, PostgreSQL and Redis running.
-
-## Next implementation days
-
-- **Day 2 remaining:** Order cancellation policy and refund-provider workflow.
-- **Day 3:** BullMQ dispatch worker, rider location and freshness, Redis GEO, 30-second offers, transactional rider assignment and capacity checks.
-- **Day 4:** Authenticated live tracking and ETA, database-grounded AI support, delay categories, logs and rate limits.
-- **Day 5:** Race tests, load simulator, OpenAPI docs, CI, deployment notes and final end-to-end walkthrough.
-
-The target journey is: customer creates and pays for an order → restaurant marks it ready → a worker offers it to a nearby rider → rider accepts → customer tracks the rider → rider delivers → support reports the actual order state.
+Still outside the core flow: AI support, road-routing ETA, OpenAPI/Swagger at `/docs`, the high-volume simulator, race/integration tests, CI and production deployment. See [final.md](final.md) for verification status and the exact remaining list.

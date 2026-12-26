@@ -256,6 +256,7 @@ model RiderOffer {
 
   @@index([riderId, status, expiresAt])
   @@index([orderId, status])
+  @@unique([orderId, riderId])
 }
 
 model DeliveryAssignment {

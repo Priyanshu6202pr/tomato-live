@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tomato Live · Delivery tracking</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/tracking.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div><span class="brand-mark">T</span><span class="brand">tomato<span>live</span></span></div>
+      <span class="secure-label">Private delivery map</span>
+    </header>
+    <section class="intro">
+      <div class="eyebrow">ORDER TRACKING</div>
+      <h1>Your delivery,<br><span>on the map.</span></h1>
+      <p>Follow the order from restaurant pickup to your door. Riders can share GPS and update delivery status here.</p>
+    </section>
+    <section class="layout">
+      <aside class="panel">
+        <div class="tabs" role="tablist">
+          <button class="tab active" id="customerTab" type="button">Customer</button>
+          <button class="tab" id="riderTab" type="button">Rider</button>
+        </div>
+        <label for="orderId">Order ID</label>
+        <input id="orderId" autocomplete="off" placeholder="Paste your order ID">
+        <label for="token">Bearer token</label>
+        <input id="token" type="password" autocomplete="off" placeholder="Paste the token from login">
+        <div id="riderFields" class="hidden">
+          <label for="riderId">Rider profile ID</label>
+          <input id="riderId" autocomplete="off" placeholder="Paste your rider profile ID">
+          <button id="goOnline" class="button secondary" type="button">Go online and share location</button>
+          <div id="offers" class="offers"></div>
+        </div>
+        <button id="connect" class="button primary" type="button">Open live map</button>
+        <div id="actions" class="actions hidden">
+          <button id="pickedUp" class="button secondary hidden" type="button">Mark picked up</button>
+          <button id="delivered" class="button primary hidden" type="button">Mark delivered</button>
+        </div>
+        <div class="status-card"><span id="statusDot" class="dot"></span><div><small>DELIVERY STATUS</small><strong id="statusText">Waiting for order</strong></div></div>
+        <p id="message" class="message" role="status">Enter an order ID and token to begin.</p>
+        <p class="privacy">Your token stays in this page and is sent only to this API. GPS sharing runs only after you choose to go online.</p>
+      </aside>
+      <section class="map-panel">
+        <div class="map-head"><div><span class="eyebrow">LIVE MAP</span><h2 id="mapTitle">Delivery route</h2><div id="etaText" class="eta-text">Distance and ETA appear after rider assignment</div></div><span id="livePill" class="live-pill"><i></i> Waiting</span></div>
+        <div id="map" class="map" aria-label="Live order map"></div>
+        <div class="legend"><span><b class="legend-dot pickup"></b>Restaurant</span><span><b class="legend-dot rider"></b>Rider</span><span><b class="legend-dot dropoff"></b>Delivery</span><span id="updatedAt" class="updated">No location yet</span></div>
+      </section>
+    </section>
+    <footer>Map tiles © OpenStreetMap contributors · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">Report a map issue</a></footer>
+  </main>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/tracking.js"></script>
+</body>
+</html>

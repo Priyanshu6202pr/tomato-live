@@ -129,6 +129,88 @@
   ],
   "item": [
     {
+      "name": "Browser frontends",
+      "description": "Basic browser UI for each role. Open these links in a browser; Postman returns the HTML page only.",
+      "item": [
+        {
+          "name": "Customer portal",
+          "description": "Implemented browser portal. Open the URL in a browser to use the UI.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/customer",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "customer"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Restaurant portal",
+          "description": "Implemented browser portal. Open the URL in a browser to use the UI.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/restaurant",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "restaurant"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rider portal",
+          "description": "Implemented browser portal. Open the URL in a browser to use the UI.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/rider",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "rider"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin verification portal",
+          "description": "Implemented browser portal. Open the URL in a browser to use the UI.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/admin",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Health",
       "item": [
         {
@@ -277,7 +359,8 @@
               ]
             }
           },
-          "response": []
+          "response": [],
+          "description": "Returns the safe user and role profile, including profile ID for restaurant/rider accounts."
         },
         {
           "name": "Register rider1",
@@ -324,6 +407,90 @@
                   "  pm.collectionVariables.set('rider1Token', body.token);",
                   "  pm.collectionVariables.set('rider1Id', body.rider.id);",
                   "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login rider1 (reuse existing account)",
+          "description": "Use this when the fixed registration email already exists. Login saves a fresh token; run the following profile request to save the profile ID.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"rider1@gmail.com\",\n  \"password\": \"rider1@12345\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/auth/login",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) pm.collectionVariables.set('rider1Token', pm.response.json().token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get rider1 profile ID",
+          "description": "Saves the role-profile ID for the rider or restaurant.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rider1Token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/auth/me",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 && pm.response.json().profile) pm.collectionVariables.set('rider1Id', pm.response.json().profile.id);"
                 ]
               }
             }
@@ -474,6 +641,90 @@
                   "  pm.collectionVariables.set('restaurant1Token', body.token);",
                   "  pm.collectionVariables.set('restaurant1Id', body.restaurant.id);",
                   "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login res1 (reuse existing account)",
+          "description": "Use this when the fixed registration email already exists. Login saves a fresh token; run the following profile request to save the profile ID.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"res1@gmail.com\",\n  \"password\": \"res1@12345\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/auth/login",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) pm.collectionVariables.set('restaurant1Token', pm.response.json().token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get res1 profile ID",
+          "description": "Saves the role-profile ID for the rider or restaurant.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{restaurant1Token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/auth/me",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 && pm.response.json().profile) pm.collectionVariables.set('restaurant1Id', pm.response.json().profile.id);"
                 ]
               }
             }
@@ -821,6 +1072,34 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Get dispatch metrics",
+          "description": "Implemented. Admin-only queue counts, order/offer counts, available riders, oldest READY unassigned order, and recent failed jobs.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/admin/dispatch/metrics",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "dispatch",
+                "metrics"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },
@@ -957,6 +1236,96 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Get restaurant details",
+          "description": "Implemented. Returns the public profile and pickup coordinates used by dispatch and maps.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/restaurants/{{restaurant1Id}}",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "restaurants",
+                "{{restaurant1Id}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update restaurant pickup location",
+          "description": "Implemented. Restaurant owner can set the coordinates used for rider matching and pickup map marker.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{restaurant1Token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lat\": 25.5941,\n  \"lng\": 85.1376\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/restaurants/{{restaurant1Id}}",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "restaurants",
+                "{{restaurant1Id}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get all menu items including unavailable",
+          "description": "Implemented. Restaurant owner/admin menu manager endpoint.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{restaurant1Token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/restaurants/{{restaurant1Id}}/menu/manage",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "restaurants",
+                "{{restaurant1Id}}",
+                "menu",
+                "manage"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },
@@ -1054,7 +1423,8 @@
               ]
             }
           },
-          "response": []
+          "response": [],
+          "description": "Implemented. Includes assignment, delivery coordinates and a tracking_url for the live map."
         },
         {
           "name": "Create mock payment",
@@ -1217,8 +1587,90 @@
           "response": []
         },
         {
+          "name": "Set rider availability",
+          "description": "Implemented. Run before the restaurant marks the order READY so dispatch sees an online rider.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rider1Token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isOnline\": true,\n  \"isAvailable\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/riders/{{rider1Id}}/availability",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "riders",
+                "{{rider1Id}}",
+                "availability"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Send rider location ping",
+          "description": "Implemented. Send a fresh location ping before READY and keep sending it about every five seconds during delivery.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rider1Token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lat\": 25.5941,\n  \"lng\": 85.1376\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/riders/{{rider1Id}}/location",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "riders",
+                "{{rider1Id}}",
+                "location"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Restaurant marks order READY",
-          "description": "Implemented. Valid after ACCEPTED; enqueues one idempotent BullMQ job. Worker processing is not implemented yet.",
+          "description": "Implemented. Enqueues the READY order. The dispatch worker searches nearby eligible riders and creates an offer that expires after 30 seconds.",
           "request": {
             "method": "POST",
             "header": [
@@ -1332,6 +1784,53 @@
       ]
     },
     {
+      "name": "Implemented alternate branch — cancel paid order",
+      "description": "Alternative flow. Use a separate paid order still in PLACED state; do not run this after the primary order is accepted.",
+      "item": [
+        {
+          "name": "Cancel order",
+          "description": "Implemented. Use a separate order in PAYMENT_PENDING or PLACED. Cancelling a paid order records a pending refund; no external provider is connected.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer requested cancellation\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/orders/{{orderId}}/cancel",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "cancel"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Evaluator (implemented; gated)",
       "description": "Requires ENABLE_EVAL_ENDPOINTS=true.",
       "item": [
@@ -1373,156 +1872,12 @@
       ]
     },
     {
-      "name": "Planned / not implemented yet",
-      "description": "These requests document the remaining contract and currently return 404.",
+      "name": "Rider dispatch — implemented",
+      "description": "After a restaurant marks an order READY, the BullMQ worker offers it to the nearest eligible rider. A rider offer expires after 30 seconds. Once accepted, the assigned rider marks PICKED_UP and then DELIVERED.",
       "item": [
         {
-          "name": "Get restaurant details",
-          "description": "PLANNED: route is not implemented yet.",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "http://{{baseUrl}}/api/restaurants/{{restaurant1Id}}",
-              "protocol": "http",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "restaurants",
-                "{{restaurant1Id}}"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Cancel order",
-          "description": "PLANNED: route is not implemented yet.",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{customerToken}}",
-                "type": "text"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reason\": \"Customer requested cancellation\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "http://{{baseUrl}}/api/orders/{{orderId}}/cancel",
-              "protocol": "http",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "orders",
-                "{{orderId}}",
-                "cancel"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Set rider availability",
-          "description": "PLANNED: route is not implemented yet.",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{rider1Token}}",
-                "type": "text"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"isOnline\": true,\n  \"isAvailable\": true\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "http://{{baseUrl}}/api/riders/{{rider1Id}}/availability",
-              "protocol": "http",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "riders",
-                "{{rider1Id}}",
-                "availability"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Send rider location ping",
-          "description": "PLANNED: route is not implemented yet.",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{rider1Token}}",
-                "type": "text"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"lat\": 25.5941,\n  \"lng\": 85.1376\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "http://{{baseUrl}}/api/riders/{{rider1Id}}/location",
-              "protocol": "http",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "riders",
-                "{{rider1Id}}",
-                "location"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
           "name": "Get rider offers",
-          "description": "PLANNED: required response shape is { offers: [{ offer_id, order_id }] }.",
+          "description": "Implemented. Returns active, unexpired offers and saves the first offer_id into {{offerId}}.",
           "request": {
             "method": "GET",
             "header": [
@@ -1546,11 +1901,24 @@
               ]
             }
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.offers && body.offers.length) pm.collectionVariables.set('offerId', body.offers[0].offer_id);",
+                  "else pm.collectionVariables.unset('offerId');"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Accept rider offer",
-          "description": "PLANNED: route is not implemented yet.",
+          "description": "Implemented. Atomically assigns the order if this offer is active and rider capacity is available.",
           "request": {
             "method": "POST",
             "header": [
@@ -1589,11 +1957,23 @@
               ]
             }
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.assignment) pm.collectionVariables.set('assignmentId', body.assignment.id);"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Decline rider offer",
-          "description": "PLANNED: supporting route is not implemented yet.",
+          "description": "Implemented. Declines the current offer and queues a search for the next eligible rider.",
           "request": {
             "method": "POST",
             "header": [
@@ -1635,15 +2015,149 @@
           "response": []
         },
         {
-          "name": "Track order (SSE)",
-          "description": "PLANNED: SSE route is not implemented yet.",
+          "name": "Rider marks order PICKED_UP",
+          "description": "Implemented. Only the rider assigned to this READY order can pick it up. This publishes an order.status SSE event to the customer map.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rider1Token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"PICKED_UP\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/orders/{{orderId}}/status",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "status"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rider marks order DELIVERED",
+          "description": "Implemented. Completes delivery and releases one unit of rider capacity. This publishes the final order.status event and releases rider capacity.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rider1Token}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"DELIVERED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/orders/{{orderId}}/status",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "status"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get live tracking snapshot",
+          "description": "Implemented. Returns authorized pickup, dropoff, rider coordinates, order status, straight-line distance and approximate ETA. The rider token also works after assignment.",
           "request": {
             "method": "GET",
             "header": [
               {
-                "key": "Accept",
-                "value": "text/event-stream"
-              },
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/orders/{{orderId}}/tracking",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "tracking"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get live tracking snapshot as assigned rider",
+          "description": "Same snapshot, authorized with the assigned rider token. This works after rider acceptance.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{rider1Token}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/orders/{{orderId}}/tracking",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "tracking"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Subscribe to live order tracking (SSE)",
+          "description": "Implemented. Streams the initial snapshot plus assignment, rider.location, and order.status events. Use the browser page for a map.",
+          "request": {
+            "method": "GET",
+            "header": [
               {
                 "key": "Authorization",
                 "value": "Bearer {{customerToken}}",
@@ -1666,6 +2180,37 @@
           },
           "response": []
         },
+        {
+          "name": "Open customer/rider live map",
+          "description": "Implemented browser map. Open http://localhost:5001/tracking?orderId={{orderId}} then paste the customer or rider bearer token. Rider view can go online, share browser GPS, accept offers, and mark pickup/delivery. Customer view follows the assigned rider.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/tracking?orderId={{orderId}}",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "tracking"
+              ],
+              "query": [
+                {
+                  "key": "orderId",
+                  "value": "{{orderId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Planned / not implemented yet",
+      "description": "Only features still outside the implemented non-AI flow are listed here.",
+      "item": [
         {
           "name": "Ask support about order",
           "description": "PLANNED: route is not implemented yet.",
@@ -1707,34 +2252,6 @@
           "response": []
         },
         {
-          "name": "Get dispatch metrics",
-          "description": "PLANNED: route is not implemented yet.",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{adminToken}}",
-                "type": "text"
-              }
-            ],
-            "url": {
-              "raw": "http://{{baseUrl}}/api/admin/dispatch/metrics",
-              "protocol": "http",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "admin",
-                "dispatch",
-                "metrics"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
           "name": "Open API documentation",
           "description": "PLANNED: Swagger/OpenAPI route is not implemented yet.",
           "request": {
@@ -1748,6 +2265,86 @@
               ],
               "path": [
                 "docs"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Implemented alternate payment branch — mock confirm",
+      "description": "Alternative payment flow for local frontend development. Do not run after the signed webhook for the same order.",
+      "item": [
+        {
+          "name": "Confirm mock payment from customer UI",
+          "description": "Development-only alternative to the signed webhook. Use this OR Send signed payment.succeeded webhook; do not use both in the main flow.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/payments/mock/confirm",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "mock",
+                "confirm"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Map address lookup",
+      "description": "Address searches are end-user initiated and rate-limited. The customer and restaurant UI use this route.",
+      "item": [
+        {
+          "name": "Search address for map pin",
+          "description": "Implemented. Explicit search only; cached and globally rate-limited through Redis.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/geocode/search?q=Patna%20Bihar",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "geocode",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Patna Bihar"
+                }
               ]
             }
           },

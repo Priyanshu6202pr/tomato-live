@@ -4,8 +4,10 @@ const { z } = require("zod");
 const prisma = require("../../config/db");
 const { authenticate } = require("../../middleware/authenticate");
 const { signToken } = require("../../utils/jwt");
+const { rateLimit } = require("../../middleware/rate-limit");
 
 const router = Router();
+const loginRateLimit = rateLimit({ name: "login", limit: 10, windowSeconds: 60 });
 
 const registerSchema = z.object({
     name: z.string().trim().min(2).max(100),
@@ -116,7 +118,7 @@ router.post("/register/rider", async (req, res, next) => {
     }
 });
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginRateLimit, async (req, res, next) => {
     try {
         const input = loginSchema.parse(req.body);
         const user = await prisma.user.findUnique({ where: { email: input.email } });
@@ -134,12 +136,22 @@ router.get("/me", authenticate, async (req, res, next) => {
     try {
         const user = await prisma.user.findUnique({
             where: { id: req.actor.id },
-            select: { id: true, name: true, email: true, role: true },
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                customer: { select: { id: true } },
+                restaurant: { select: { id: true, verificationStatus: true, isActive: true } },
+                rider: { select: { id: true, verificationStatus: true, isOnline: true, isAvailable: true, capacity: true } },
+            },
         });
         if (!user) {
             return next({ status: 401, code: "INVALID_TOKEN", message: "Authenticated user no longer exists" });
         }
-        return res.status(200).json({ user });
+        const profile = user.customer || user.restaurant || user.rider || null;
+        const { customer, restaurant, rider, ...safeUser } = user;
+        return res.status(200).json({ user: safeUser, profile });
     } catch (error) {
         return next(error);
     }

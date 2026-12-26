@@ -13,6 +13,18 @@ services:
       redis:
         condition: service_healthy
 
+  dispatch-worker:
+    build: .
+    container_name: tomato-dispatch-worker
+    command: node src/workers/dispatch-worker.js
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   postgres:
     image: postgres:16-alpine
     container_name: tomato-postgres

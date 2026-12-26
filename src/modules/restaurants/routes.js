@@ -11,6 +11,19 @@ const menuItemSchema = z.object({
     price: z.number().positive().max(99999999.99),
     isAvailable: z.boolean().optional(),
 }).strict();
+const restaurantProfileSchema = z.object({
+    name: z.string().trim().min(2).max(150).optional(),
+    description: z.string().trim().max(2000).nullable().optional(),
+    address: z.string().trim().min(5).max(500).optional(),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
+    imageUrl: z.string().url().max(2000).nullable().optional(),
+}).strict().superRefine((value, context) => {
+    if (Object.keys(value).length === 0) context.addIssue({ code: "custom", message: "Provide at least one field to update" });
+    if ((value.lat === undefined) !== (value.lng === undefined)) {
+        context.addIssue({ code: "custom", path: ["lat"], message: "lat and lng must be updated together" });
+    }
+});
 
 async function canManageRestaurant(restaurantId, actor) {
     const restaurant = await prisma.restaurant.findUnique({
@@ -45,6 +58,34 @@ router.get("/restaurants", async (req, res, next) => {
     }
 });
 
+router.get("/restaurants/:id", async (req, res, next) => {
+    try {
+        const restaurant = await prisma.restaurant.findFirst({
+            where: { id: req.params.id, isActive: true, verificationStatus: "APPROVED" },
+            select: { id: true, name: true, description: true, address: true, lat: true, lng: true, imageUrl: true },
+        });
+        if (!restaurant) return next({ status: 404, code: "RESTAURANT_NOT_FOUND", message: "Restaurant not found" });
+        return res.json({ restaurant });
+    } catch (error) { return next(error); }
+});
+
+router.patch("/restaurants/:id", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
+    try {
+        const input = restaurantProfileSchema.parse(req.body);
+        const restaurant = await prisma.restaurant.findUnique({ where: { id: req.params.id }, select: { id: true, userId: true } });
+        if (!restaurant) return next({ status: 404, code: "RESTAURANT_NOT_FOUND", message: "Restaurant not found" });
+        if (req.actor.role !== "ADMIN" && restaurant.userId !== req.actor.id) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot update this restaurant" });
+        }
+        const updated = await prisma.restaurant.update({
+            where: { id: restaurant.id },
+            data: input,
+            select: { id: true, name: true, description: true, address: true, lat: true, lng: true, imageUrl: true, verificationStatus: true, isActive: true },
+        });
+        return res.json({ restaurant: updated });
+    } catch (error) { return next(error); }
+});
+
 router.get("/restaurants/:id/menu", async (req, res, next) => {
     try {
         const restaurant = await prisma.restaurant.findFirst({
@@ -62,6 +103,18 @@ router.get("/restaurants/:id/menu", async (req, res, next) => {
     } catch (error) {
         return next(error);
     }
+});
+
+router.get("/restaurants/:id/menu/manage", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
+    try {
+        const restaurant = await prisma.restaurant.findUnique({ where: { id: req.params.id }, select: { id: true, userId: true } });
+        if (!restaurant) return next({ status: 404, code: "RESTAURANT_NOT_FOUND", message: "Restaurant not found" });
+        if (req.actor.role !== "ADMIN" && restaurant.userId !== req.actor.id) {
+            return next({ status: 403, code: "FORBIDDEN", message: "You cannot manage this restaurant's menu" });
+        }
+        const items = await prisma.menuItem.findMany({ where: { restaurantId: restaurant.id }, orderBy: { name: "asc" } });
+        return res.json({ items });
+    } catch (error) { return next(error); }
 });
 
 router.get("/restaurants/:id/orders", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
