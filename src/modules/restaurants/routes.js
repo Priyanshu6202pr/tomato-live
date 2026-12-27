@@ -4,6 +4,7 @@ const prisma = require("../../config/db");
 const { authenticate, requireRole } = require("../../middleware/authenticate");
 
 const router = Router();
+const deliveryRadiusKm = () => Number(process.env.DELIVERY_RADIUS_KM || process.env.DISPATCH_RADIUS_KM || 5);
 const menuItemSchema = z.object({
     name: z.string().trim().min(2).max(150),
     description: z.string().trim().max(2000).optional(),
@@ -49,7 +50,7 @@ router.get("/restaurants", async (req, res, next) => {
             },
             orderBy: { name: "asc" },
         });
-        return res.json({ restaurants: restaurants.map(({ menuItems, ...restaurant }) => ({
+        return res.json({ delivery_radius_km: deliveryRadiusKm(), restaurants: restaurants.map(({ menuItems, ...restaurant }) => ({
             ...restaurant,
             hasMenu: menuItems.length > 0,
         })) });
@@ -120,7 +121,11 @@ router.get("/restaurants/:id/menu/manage", authenticate, requireRole("RESTAURANT
 router.get("/restaurants/:id/orders", authenticate, requireRole("RESTAURANT", "ADMIN"), async (req, res, next) => {
     try {
         const statusParam = req.query.status;
+        const viewParam = req.query.view;
         const allowedStatuses = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "REJECTED", "CANCELLED"];
+        if (viewParam !== undefined && !["active", "history"].includes(viewParam)) {
+            return next({ status: 422, code: "VALIDATION_ERROR", message: "view must be active or history" });
+        }
         if (statusParam !== undefined && !allowedStatuses.includes(statusParam)) {
             return next({
                 status: 422,
@@ -141,14 +146,18 @@ router.get("/restaurants/:id/orders", authenticate, requireRole("RESTAURANT", "A
         const orders = await prisma.order.findMany({
             where: {
                 restaurantId: restaurant.id,
-                status: statusParam ? statusParam : { in: ["PLACED", "ACCEPTED", "READY", "PICKED_UP"] },
+                status: statusParam
+                    ? statusParam
+                    : viewParam === "history"
+                        ? { in: ["DELIVERED", "REJECTED", "CANCELLED"] }
+                        : { in: ["PLACED", "ACCEPTED", "READY", "PICKED_UP"] },
             },
             include: {
                 customer: { include: { user: { select: { name: true } } } },
                 payment: { select: { status: true, amount: true, currency: true } },
                 items: true,
             },
-            orderBy: { createdAt: "asc" },
+            orderBy: { createdAt: viewParam === "history" ? "desc" : "asc" },
             take: 100,
         });
 

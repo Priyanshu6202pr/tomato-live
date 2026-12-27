@@ -81,6 +81,7 @@ Authenticated routes use `Authorization: Bearer <JWT>`.
 | `POST` | `/api/auth/login` | Login for all account roles |
 | `GET` | `/api/auth/me` | Read authenticated user and role-profile ID |
 | `GET` | `/api/geocode/search?q=...` | Search an address for map selection |
+| `GET` | `/api/geocode/reverse?lat=...&lng=...` | Resolve a map pin to place, district and region names |
 | `POST` | `/api/eval/actors` | Gated evaluator fixture creation |
 | `GET` | `/api/admin/verifications/pending` | List pending applications |
 | `POST` | `/api/admin/restaurants/:id/verify` | Approve restaurant |
@@ -117,7 +118,8 @@ The complete request examples and variables are in [Tomato-Live-Day-1.postman_co
 
 Set these optional variables in `.env` (defaults shown in `.env.example`):
 
-- `DISPATCH_RADIUS_KM=10`
+- `DISPATCH_RADIUS_KM=5`
+- `DELIVERY_RADIUS_KM=5`
 - `RIDER_OFFER_TTL_SECONDS=30`
 - `RIDER_LOCATION_TTL_SECONDS=90`
 - `RIDER_OFFLINE_AFTER_SECONDS=60`

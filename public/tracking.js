@@ -20,13 +20,13 @@ let locationTimer;
 let offerTimer;
 let lastSnapshot;
 
-const colorIcon = (color) => L.divIcon({
+const locationIcon = (color, glyph) => L.divIcon({
     className: "tomato-map-icon",
-    html: `<span style="display:block;width:17px;height:17px;border:3px solid white;border-radius:50%;background:${color};box-shadow:0 1px 8px #17291c70"></span>`,
-    iconSize: [17, 17],
-    iconAnchor: [8, 8],
+    html: `<span style="display:grid;place-items:center;width:34px;height:34px;border:2px solid white;border-radius:50%;background:${color};box-shadow:0 1px 8px #17291c70;font-size:17px">${glyph}</span>`,
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
 });
-const icons = { pickup: colorIcon("#e89b31"), rider: colorIcon("#2d83cb"), dropoff: colorIcon("#db5b4d") };
+const icons = { pickup: locationIcon("#e89b31", "🍽️"), rider: locationIcon("#2d83cb", "🏍️"), dropoff: locationIcon("#db5b4d", "🏠") };
 
 function setMessage(text, error = false) {
     $("message").textContent = text;

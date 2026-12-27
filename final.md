@@ -56,6 +56,7 @@ Authorization: Bearer <JWT>
 | `POST` | `/api/auth/login` | Public | Check email/password and issue a JWT for any existing role, including seeded admin |
 | `GET` | `/api/auth/me` | Bearer JWT | Return the authenticated user's safe profile |
 | `GET` | `/api/geocode/search?q=...` | Public, cached and rate limited | Search address text and return map coordinates |
+| `GET` | `/api/geocode/reverse?lat=...&lng=...` | Public, cached and rate limited | Resolve selected map coordinates to locality, district and region |
 | `POST` | `/api/eval/actors` | Public, gated by env | Create evaluator users and profiles; evaluator actors are approved for test use |
 | `GET` | `/api/admin/verifications/pending` | Admin | List pending restaurant and rider applications |
 | `POST` | `/api/admin/restaurants/:id/verify` | Admin | Approve a restaurant and activate it |
@@ -262,7 +263,7 @@ This slice adds the BullMQ consumer, rider location and availability APIs, expir
 Docker Compose starts `tomato-dispatch-worker` alongside the API. The worker consumes the `tomato-dispatch` queue. For each `dispatch-ready-order` or `dispatch-next-rider` job, it:
 
 1. Confirms the order is still `READY` and has no assignment.
-2. Uses Redis `GEOSEARCH` to find riders within `DISPATCH_RADIUS_KM` of the restaurant (default 10 km), nearest first.
+2. Uses Redis `GEOSEARCH` to find riders within `DISPATCH_RADIUS_KM` of the restaurant (default 5 km), nearest first.
 3. Filters candidates against Postgres approval, online/available state, capacity and prior offers for this order.
 4. Requires a recent Redis heartbeat (default freshness: 60 seconds).
 5. Creates one `PENDING` `RiderOffer` with a 30-second expiry and schedules its expiry job.
@@ -310,9 +311,9 @@ The backend now publishes tracking events through Redis Pub/Sub and serves an au
 
 ### Basic role frontends
 
-Express serves the basic browser portals at `/customer`, `/restaurant`, and `/rider`, plus `/admin` so the flow can be tested without Postman. Customer can browse approved restaurants and menus, keep a one-restaurant cart, select an address, create an order and confirm mock payment in local development. Restaurant can manage menu items and process incoming orders; it polls the incoming-order endpoint every five seconds and displays a new-order notice. Rider can go online, share browser GPS, poll offers, accept/decline and complete pickup/delivery. Admin uses the seeded account to approve new restaurant and rider registrations.
+Express serves the basic browser portals at `/customer`, `/restaurant`, and `/rider`, plus `/admin` so the flow can be tested without Postman. Customer can browse approved restaurants and menus, keep a one-restaurant cart, select an address, create an order and confirm mock payment in local development. Customer menus refresh automatically every four seconds. Delivery points are checked against `DELIVERY_RADIUS_KM` (default 5 km) both in the browser and on the server; place selection is locked after payment succeeds. Restaurant can manage menu items and process incoming orders; it polls the incoming-order endpoint every five seconds and displays a new-order notice. Rider can go online, share browser GPS, poll offers, accept/decline and complete pickup/delivery. The rider map remains hidden until an offer is accepted, then displays restaurant, rider and customer locations with distinct markers. Admin uses the seeded account to approve new restaurant and rider registrations.
 
-The address search endpoint is `GET /api/geocode/search?q=...`. It is an explicit user-triggered search, cached in Redis and globally paced before calling Nominatim. The geocoder URL and identifying User-Agent are configurable through `GEOCODER_SEARCH_URL` and `GEOCODER_USER_AGENT`. The local customer checkout uses `POST /api/payments/mock/confirm`; it returns `404` in production and never exposes the webhook secret to browser code.
+Address search and reverse geocoding use `GET /api/geocode/search?q=...` and `GET /api/geocode/reverse?lat=...&lng=...`. They are user-triggered, cached in Redis and globally paced before calling Nominatim. Search results display locality, district and region names; selected pins show coordinates and a resolved place name. The geocoder URL and identifying User-Agent are configurable through `GEOCODER_SEARCH_URL`, `GEOCODER_REVERSE_URL` and `GEOCODER_USER_AGENT`. The local customer checkout uses `POST /api/payments/mock/confirm`; it returns `404` in production and never exposes the webhook secret to browser code.
 
 ### Tracking APIs and events
 
@@ -324,7 +325,7 @@ Rider location pings update Redis GEO and the last-seen key, then publish rider 
 
 ### Order location requirements
 
-Order creation requires `delivery_lat` and `delivery_lng`. Restaurants need pickup coordinates for dispatch and map display. Restaurant owners and admins can read details with `GET /api/restaurants/:id` and update profile/pickup coordinates with `PATCH /api/restaurants/:id`. If an older restaurant has no pickup location, update it before creating an order.
+Order creation requires `delivery_lat` and `delivery_lng`. The server rejects delivery points more than `DELIVERY_RADIUS_KM` from the selected restaurant (default 5 km), even if a client skips the browser availability check. Restaurants need pickup coordinates for dispatch and map display. Restaurant owners and admins can read details with `GET /api/restaurants/:id` and update profile/pickup coordinates with `PATCH /api/restaurants/:id`. If an older restaurant has no pickup location, update it before creating an order.
 
 The map uses Leaflet and OpenStreetMap standard tiles with attribution. The [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/) applies; configure a production tile provider before scaling traffic.
 

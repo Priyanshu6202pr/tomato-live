@@ -44,7 +44,7 @@ async function snapshotForOrder(order) {
     const dropoff = order.deliveryLat == null || order.deliveryLng == null ? null : {
         lat: order.deliveryLat,
         lng: order.deliveryLng,
-        label: "Customer delivery address",
+        label: order.deliveryAddress,
         address: order.deliveryAddress,
     };
     let distanceMeters = null;

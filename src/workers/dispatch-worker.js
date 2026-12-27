@@ -9,7 +9,7 @@ const GEO_KEY = "riders:locations";
 const HEARTBEAT_PREFIX = "rider:last-seen:";
 const OFFER_TTL_SECONDS = Number(process.env.RIDER_OFFER_TTL_SECONDS || 30);
 const RIDER_OFFLINE_AFTER_SECONDS = Number(process.env.RIDER_OFFLINE_AFTER_SECONDS || 60);
-const DISPATCH_RADIUS_KM = Number(process.env.DISPATCH_RADIUS_KM || 10);
+const DISPATCH_RADIUS_KM = Number(process.env.DISPATCH_RADIUS_KM || 5);
 
 async function ensureRedis() {
     if (!redis.isOpen) await redis.connect();

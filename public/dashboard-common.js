@@ -24,10 +24,18 @@
         return map;
     }
 
-    function marker(map, position, label, color = "#237b4b") {
+    function marker(map, position, label, kind = "restaurant") {
         if (!position || position.lat == null || position.lng == null) return null;
-        const result = L.circleMarker([Number(position.lat), Number(position.lng)], {
-            radius: 8, color: "#fff", weight: 3, fillColor: color, fillOpacity: 1,
+        const glyphs = { restaurant: "🍽️", home: "🏠", rider: "🏍️" };
+        const result = L.marker([Number(position.lat), Number(position.lng)], {
+            title: label || "Map location",
+            icon: L.divIcon({
+                className: `tomato-location-icon tomato-location-${kind}`,
+                html: `<span aria-hidden="true">${glyphs[kind] || glyphs.restaurant}</span>`,
+                iconSize: [38, 42],
+                iconAnchor: [19, 39],
+                popupAnchor: [0, -34],
+            }),
         }).addTo(map);
         const popup = document.createElement("span");
         popup.textContent = label || "Map location";
@@ -38,6 +46,12 @@
     async function searchAddress(query) {
         const response = await request(`/api/geocode/search?q=${encodeURIComponent(query)}`);
         return response.results || [];
+    }
+
+    async function reverseAddress(lat, lng) {
+        const query = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+        const response = await request(`/api/geocode/reverse?${query}`);
+        return response.place;
     }
 
     async function streamOrder(orderId, token, onEvent, signal) {
@@ -78,5 +92,5 @@
     function money(value) { return `₹${Number(value).toFixed(2)}`; }
     function statusLabel(value) { return String(value || "").replaceAll("_", " ").toLowerCase(); }
 
-    window.Tomato = { request, makeMap, marker, searchAddress, streamOrder, setMessage, money, statusLabel };
+    window.Tomato = { request, makeMap, marker, searchAddress, reverseAddress, streamOrder, setMessage, money, statusLabel };
 })();

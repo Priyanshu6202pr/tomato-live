@@ -62,6 +62,15 @@ function publicOrder(order) {
     };
 }
 
+function distanceInKm(lat1, lng1, lat2, lng2) {
+    const radians = (degrees) => degrees * Math.PI / 180;
+    const dLat = radians(lat2 - lat1);
+    const dLng = radians(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2
+        + Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 router.post("/", authenticate, requireRole("CUSTOMER"), createOrderRateLimit, async (req, res, next) => {
     try {
         const input = createOrderSchema.parse(req.body);
@@ -102,6 +111,16 @@ router.post("/", authenticate, requireRole("CUSTOMER"), createOrderRateLimit, as
         }
         if (restaurant.lat == null || restaurant.lng == null) {
             return next({ status: 409, code: "RESTAURANT_LOCATION_REQUIRED", message: "Restaurant pickup coordinates must be set before accepting orders" });
+        }
+        const radiusKm = Number(process.env.DELIVERY_RADIUS_KM || process.env.DISPATCH_RADIUS_KM || 5);
+        const deliveryDistanceKm = distanceInKm(restaurant.lat, restaurant.lng, input.delivery_lat, input.delivery_lng);
+        if (deliveryDistanceKm > radiusKm) {
+            return next({
+                status: 422,
+                code: "DELIVERY_AREA_UNAVAILABLE",
+                message: `Delivery is not available in this area. Choose a location within ${radiusKm} km of the restaurant.`,
+                details: { distance_km: Number(deliveryDistanceKm.toFixed(2)), delivery_radius_km: radiusKm },
+            });
         }
 
         const menuItems = await prisma.menuItem.findMany({

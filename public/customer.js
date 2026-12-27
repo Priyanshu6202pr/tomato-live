@@ -18,6 +18,13 @@ let menuPollTimer;
 let restaurantPollTimer;
 let checkoutIdempotencyKey = "";
 let checkoutRequestFingerprint = "";
+let deliveryRadiusKm = 5;
+let deliveryEligible = false;
+let deliveryLookupId = 0;
+let orderPlaced = Boolean(currentOrderId);
+let currentOrderMeta;
+let showingOrderExperience = Boolean(currentOrderId);
+let currentOrderStatus = "";
 
 const $ = (id) => document.getElementById(id);
 
@@ -36,7 +43,7 @@ function showApp(user) {
     menuPollTimer = setInterval(() => {
         if (selectedRestaurant) refreshSelectedMenu(true).catch((error) => toast(error.message));
     }, 4000);
-    if (currentOrderId) attachTracking(currentOrderId);
+    if (currentOrderId) { lockDeliveryPoint(); attachTracking(currentOrderId); }
 }
 
 function showDeliveryMap() {
@@ -85,34 +92,42 @@ function renderRestaurantMarkers() {
     restaurantMarkers.forEach((marker) => map.removeLayer(marker)); restaurantMarkers = [];
     for (const restaurant of restaurants) {
         if (restaurant.lat == null || restaurant.lng == null) continue;
-        const marker = T.marker(map, { lat: restaurant.lat, lng: restaurant.lng }, restaurant.name, "#e89b31");
+        const marker = T.marker(map, { lat: restaurant.lat, lng: restaurant.lng }, restaurant.name, "restaurant");
         marker?.on("click", () => selectRestaurant(restaurant));
         if (marker) restaurantMarkers.push(marker);
     }
     if (deliveryMarker) map.removeLayer(deliveryMarker);
-    deliveryMarker = deliveryPoint ? T.marker(map, deliveryPoint, deliveryPoint.label, "#db5b4d") : null;
+    deliveryMarker = deliveryPoint ? T.marker(map, deliveryPoint, deliveryPoint.label, "home") : null;
 }
 
 async function loadRestaurants() {
     try {
         const result = await T.request("/api/restaurants"); restaurants = result.restaurants || [];
+        deliveryRadiusKm = Number(result.delivery_radius_km) || 5;
+        if (selectedRestaurant) selectedRestaurant = restaurants.find((restaurant) => restaurant.id === selectedRestaurant.id) || selectedRestaurant;
         $("restaurants").replaceChildren();
         if (!restaurants.length) { $("restaurants").innerHTML = '<div class="empty">No verified restaurants are available yet.</div>'; return; }
         for (const restaurant of restaurants) {
             const card = document.createElement("button"); card.type = "button";
             card.className = `restaurant-choice${selectedRestaurant?.id === restaurant.id ? " selected" : ""}`;
+            const avatar = document.createElement("span"); avatar.className = "restaurant-choice-avatar"; avatar.textContent = restaurant.name.slice(0, 1).toUpperCase();
             const name = document.createElement("strong"); name.textContent = restaurant.name;
-            const address = document.createElement("div"); address.className = "subtle"; address.textContent = restaurant.address;
-            const menu = document.createElement("div"); menu.className = "subtle"; menu.textContent = restaurant.hasMenu ? "Menu available · approved" : "No available menu items";
-            card.append(name,address,menu); card.addEventListener("click", () => selectRestaurant(restaurant)); $("restaurants").append(card);
+            const address = document.createElement("span"); address.className = "restaurant-choice-address"; address.textContent = restaurant.address;
+            const menu = document.createElement("span"); menu.className = "restaurant-choice-tag"; menu.textContent = restaurant.hasMenu ? "Verified · menu available" : "Verified · menu coming soon";
+            card.append(avatar,name,address,menu); card.addEventListener("click", () => selectRestaurant(restaurant)); $("restaurants").append(card);
         }
         if (map) renderRestaurantMarkers();
+        updateDeliveryAvailability();
     } catch (error) { toast(error.message); }
 }
 
 async function selectRestaurant(restaurant) {
     selectedRestaurant = restaurant; cart.clear(); renderCart();
+    $("selectedRestaurantCard").classList.remove("hidden");
+    $("selectedRestaurantName").textContent = restaurant.name;
+    $("selectedRestaurantAddress").textContent = restaurant.address;
     $("menuTitle").textContent = `${restaurant.name} menu`;
+    updateDeliveryAvailability();
     try {
         await refreshSelectedMenu(false);
         if (map && restaurant.lat != null && restaurant.lng != null) map.setView([restaurant.lat,restaurant.lng],15);
@@ -132,6 +147,7 @@ async function refreshSelectedMenu(silent = true) {
         else cart.delete(id);
     }
     menuItems = nextItems;
+    $("selectedMenuCount").textContent = `${menuItems.length} ${menuItems.length === 1 ? "dish" : "dishes"}`;
     renderMenu();
     renderCart();
     if (changed && silent) toast("Restaurant menu updated.");
@@ -139,7 +155,7 @@ async function refreshSelectedMenu(silent = true) {
 
 function renderMenu() {
     $("menu").replaceChildren();
-    if (!menuItems.length) { $("menu").innerHTML='<div class="empty">No available items at this restaurant.</div>'; return; }
+    if (!menuItems.length) { $("menu").innerHTML='<div class="empty">This restaurant has no available dishes right now.</div>'; return; }
     for (const item of menuItems) {
         const row=document.createElement("div");row.className="menu-item row";
         const info=document.createElement("div");const name=document.createElement("strong");name.textContent=item.name;
@@ -155,7 +171,9 @@ function addToCart(item) {
 
 function renderCart() {
     const root=$("cart");root.replaceChildren();
-    if (!cart.size) { root.innerHTML='<div class="empty">Your cart is empty.</div>'; $("cartTotal").classList.add("hidden"); $("checkout").disabled=true; return; }
+    const itemCount=[...cart.values()].reduce((sum,line)=>sum+line.quantity,0);
+    $("cartCount").textContent=`${itemCount} ${itemCount===1?"item":"items"}`;
+    if (!cart.size) { root.innerHTML='<div class="empty">Your cart is empty. Add a dish to get started.</div>'; $("cartTotal").classList.add("hidden"); $("checkout").disabled=true; $("checkout").textContent="Place order · pay securely"; return; }
     let total=0;
     for (const [id,line] of cart) {
         total+=Number(line.item.price)*line.quantity;
@@ -168,13 +186,80 @@ function renderCart() {
         const price=document.createElement("span");price.textContent=T.money(Number(line.item.price)*line.quantity);row.append(name,qty,price);root.append(row);
     }
     $("cartTotal").innerHTML=`<span>Total</span><span>${T.money(total)}</span>`;$("cartTotal").classList.remove("hidden");
-    $("checkout").disabled=!deliveryPoint;
+    $("checkout").disabled=orderPlaced||!deliveryPoint||!deliveryEligible;
+    $("checkout").textContent=orderPlaced?"Finish your current order first":`Place order · ${T.money(total)}`;
+}
+
+function distanceKm(aLat,aLng,bLat,bLng) {
+    const radians=(degrees)=>degrees*Math.PI/180;
+    const dLat=radians(bLat-aLat),dLng=radians(bLng-aLng);
+    const value=Math.sin(dLat/2)**2+Math.cos(radians(aLat))*Math.cos(radians(bLat))*Math.sin(dLng/2)**2;
+    return 6371*2*Math.atan2(Math.sqrt(value),Math.sqrt(1-value));
+}
+
+function updateDeliveryAvailability() {
+    deliveryEligible=false;
+    const message=$("deliveryAreaMessage");
+    message.classList.remove("error");
+    if(!deliveryPoint){message.textContent="Choose a delivery point to check availability.";return}
+    if(!selectedRestaurant){message.textContent="Choose a restaurant to check delivery availability.";return}
+    if(selectedRestaurant.lat==null||selectedRestaurant.lng==null){message.textContent="This restaurant has no pickup location yet.";message.classList.add("error");return}
+    const distance=distanceKm(selectedRestaurant.lat,selectedRestaurant.lng,deliveryPoint.lat,deliveryPoint.lng);
+    if(distance>deliveryRadiusKm){
+        message.textContent=`Delivery is not available in this area. Your location is ${distance.toFixed(1)} km away; the limit is ${deliveryRadiusKm} km.`;
+        message.classList.add("error");
+        return;
+    }
+    deliveryEligible=true;
+    message.textContent=`Delivery is available · ${distance.toFixed(1)} km from ${selectedRestaurant.name} (up to ${deliveryRadiusKm} km).`;
+}
+
+function renderSelectedAddress() {
+    const root=$("selectedAddress");
+    if(!deliveryPoint){root.classList.add("hidden");root.replaceChildren();return}
+    root.classList.remove("hidden");root.replaceChildren();
+    const place=document.createElement("strong");place.textContent=deliveryPoint.label;
+    const address=document.createElement("div");address.className="subtle";address.textContent=deliveryPoint.fullAddress;
+    const coordinates=document.createElement("div");coordinates.className="subtle";coordinates.textContent=`${deliveryPoint.lat.toFixed(5)}, ${deliveryPoint.lng.toFixed(5)}`;
+    root.append(place);if(deliveryPoint.fullAddress&&deliveryPoint.fullAddress!==deliveryPoint.label)root.append(address);root.append(coordinates);
+}
+
+async function setDeliveryPoint(point, place = null) {
+    if(orderPlaced)return;
+    const lookupId=++deliveryLookupId;
+    deliveryPoint={lat:Number(point.lat.toFixed(6)),lng:Number(point.lng.toFixed(6)),label:place?.label||"Finding place name…",fullAddress:place?.full_address||""};
+    showDeliveryMap();
+    map.setView([deliveryPoint.lat,deliveryPoint.lng],16);
+    renderSelectedAddress();
+    renderRestaurantMarkers();
+    updateDeliveryAvailability();
+    renderCart();
+    if(place)return;
+    try {
+        const resolved=await T.reverseAddress(deliveryPoint.lat,deliveryPoint.lng);
+        if(lookupId!==deliveryLookupId||!deliveryPoint)return;
+        deliveryPoint={...deliveryPoint,label:resolved.label,fullAddress:resolved.full_address};
+        renderSelectedAddress();renderRestaurantMarkers();
+    } catch(error) {
+        if(lookupId!==deliveryLookupId)return;
+        deliveryPoint.label=`Map pin near ${deliveryPoint.lat.toFixed(5)}, ${deliveryPoint.lng.toFixed(5)}`;
+        renderSelectedAddress();
+        if(error.message)toast(`Could not find the place name: ${error.message}`);
+    }
 }
 
 function selectMapPoint(point) {
-    deliveryPoint={lat:Number(point.lat.toFixed(6)),lng:Number(point.lng.toFixed(6)),label:`Map pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`};
-    $("selectedAddress").textContent=deliveryPoint.label;$("selectedAddress").classList.remove("hidden");
-    renderRestaurantMarkers();renderCart();
+    if(orderPlaced)return;
+    setDeliveryPoint(point).catch((error)=>toast(error.message));
+}
+
+function lockDeliveryPoint() {
+    orderPlaced=true;
+    $("addressQuery").disabled=true;
+    $("searchAddress").disabled=true;
+    $("openDeliveryMap").disabled=true;
+    $("useLocation").disabled=true;
+    $("openDeliveryMap").textContent="Delivery location locked for this order";
 }
 
 $("searchAddress").addEventListener("click",async()=>{
@@ -183,7 +268,7 @@ $("searchAddress").addEventListener("click",async()=>{
     try {
         const results=await T.searchAddress(query);
         if(!results.length){resultRoot.innerHTML='<div class="empty">No matching places found.</div>';return;}
-        for(const place of results){const button=document.createElement("button");button.type="button";button.className="search-result";button.textContent=place.label;button.addEventListener("click",()=>{showDeliveryMap();deliveryPoint={lat:place.lat,lng:place.lng,label:place.label};$("selectedAddress").textContent=place.label;$("selectedAddress").classList.remove("hidden");map.setView([place.lat,place.lng],16);renderRestaurantMarkers();renderCart();resultRoot.replaceChildren()});resultRoot.append(button)}
+        for(const place of results){const button=document.createElement("button");button.type="button";button.className="search-result";button.textContent=place.label;button.addEventListener("click",()=>{setDeliveryPoint(place,place).catch(error=>toast(error.message));resultRoot.replaceChildren()});resultRoot.append(button)}
     }catch(error){T.setMessage($("checkoutMessage"),error.message,true)}
 });
 
@@ -196,17 +281,20 @@ $("useLocation").addEventListener("click",()=>{
 $("openDeliveryMap").addEventListener("click",showDeliveryMap);
 
 $("checkout").addEventListener("click",async()=>{
-    if(!selectedRestaurant||!cart.size||!deliveryPoint)return;
+    if(!selectedRestaurant||!cart.size||!deliveryPoint||!deliveryEligible)return;
     $("checkout").disabled=true;let checkoutStage="creating order";T.setMessage($("checkoutMessage"),"Creating your order…");
     try {
-        const payload={restaurant_id:selectedRestaurant.id,items:[...cart].map(([menu_item_id,line])=>({menu_item_id,quantity:line.quantity})),delivery_address:deliveryPoint.label,delivery_lat:deliveryPoint.lat,delivery_lng:deliveryPoint.lng};
+        const payload={restaurant_id:selectedRestaurant.id,items:[...cart].map(([menu_item_id,line])=>({menu_item_id,quantity:line.quantity})),delivery_address:deliveryPoint.fullAddress||deliveryPoint.label,delivery_lat:deliveryPoint.lat,delivery_lng:deliveryPoint.lng};
         const fingerprint=JSON.stringify(payload);
         if(!checkoutIdempotencyKey||checkoutRequestFingerprint!==fingerprint){checkoutIdempotencyKey=crypto.randomUUID();checkoutRequestFingerprint=fingerprint}
         const created=await T.request("/api/orders",{token,method:"POST",headers:{"Idempotency-Key":checkoutIdempotencyKey},body:payload});
         currentOrderId=created.order.id;
+        currentOrderMeta={...created.order,restaurant:selectedRestaurant};
+        showingOrderExperience=true;
         checkoutStage="confirming payment";T.setMessage($("checkoutMessage"),"Confirming mock payment…");
         await T.request("/api/payments/mock/confirm",{token,method:"POST",body:{order_id:currentOrderId}});
         checkoutIdempotencyKey="";checkoutRequestFingerprint="";cart.clear();renderCart();$("orderStatus").classList.remove("empty");
+        lockDeliveryPoint();
         T.setMessage($("checkoutMessage"),`Order ${currentOrderId.slice(0,8)} placed and paid. Waiting for the restaurant.`);
         $("refreshOrder").classList.remove("hidden");toast("Order placed. You can follow its progress below.");
         try { await attachTracking(currentOrderId); }
@@ -214,29 +302,124 @@ $("checkout").addEventListener("click",async()=>{
     }catch(error){T.setMessage($("checkoutMessage"),`Checkout stopped while ${checkoutStage}: ${error.message}`,true);$("checkout").disabled=false}
 });
 
-async function loadTracking(orderId) {
-    showDeliveryMap();
-    const snapshot=await T.request(`/api/orders/${encodeURIComponent(orderId)}/tracking`,{token});
-    const root=$("orderStatus");root.classList.remove("empty");root.replaceChildren();
-    const title=document.createElement("strong");title.textContent=`Order ${snapshot.order_id.slice(0,8)} · ${T.statusLabel(snapshot.status)}`;
-    const detail=document.createElement("div");detail.className="subtle";detail.textContent=snapshot.assignment?.rider?.name?`Rider: ${snapshot.assignment.rider.name}`:"Waiting for restaurant and rider updates";
-    root.append(title,detail);
+function renderOrderExperience(snapshot) {
+    currentOrderStatus=snapshot.status;
+    const terminal=["DELIVERED","REJECTED","CANCELLED"].includes(snapshot.status);
+    orderPlaced=!terminal;
+    $("orderExperience").classList.toggle("hidden",!showingOrderExperience);
+    $("shopScreen").classList.toggle("hidden",showingOrderExperience);
+    $("orderShortcut").classList.toggle("hidden",showingOrderExperience||!currentOrderId);
+    if(showingOrderExperience){
+        $("welcomeTitle").textContent="Your order, step by step";
+        $("welcomeSubtitle").textContent="We’ll keep this page updated while your food is on the way.";
+    }else{
+        $("welcomeTitle").textContent="Find your next favourite";
+        $("welcomeSubtitle").textContent="Choose a verified restaurant and explore its menu.";
+        $("orderShortcutText").textContent=`${T.statusLabel(snapshot.status)} · Order ${snapshot.order_id.slice(0,8).toUpperCase()}${snapshot.eta_minutes==null?"":` · about ${snapshot.eta_minutes} min`}`;
+    }
+    $("returnToShop").classList.toggle("hidden",!showingOrderExperience);
+    if(terminal){
+        $("addressQuery").disabled=false;$("searchAddress").disabled=false;$("openDeliveryMap").disabled=false;$("useLocation").disabled=false;
+        $("openDeliveryMap").textContent="Pin delivery location on map";
+        renderCart();
+    }
+
+    const stageByStatus={PAYMENT_PENDING:0,PLACED:0,ACCEPTED:1,READY:2,PICKED_UP:3,DELIVERED:4,REJECTED:0,CANCELLED:0};
+    const activeStage=stageByStatus[snapshot.status]??0;
+    const headlines={
+        PAYMENT_PENDING:"Finishing your payment",
+        PLACED:"The restaurant has your order",
+        ACCEPTED:"The kitchen is preparing your food",
+        READY:snapshot.assignment?"Your rider is heading to the restaurant":"Your food is ready",
+        PICKED_UP:"Your order is on the way",
+        DELIVERED:"Delivered. Enjoy your meal!",
+        REJECTED:"The restaurant couldn’t accept this order",
+        CANCELLED:"This order was cancelled",
+    };
+    const subheads={
+        PAYMENT_PENDING:"Your order is waiting for payment confirmation.",
+        PLACED:"Payment confirmed · the restaurant has been notified.",
+        ACCEPTED:"The restaurant accepted your order and started preparing it.",
+        READY:snapshot.assignment?"A rider accepted the delivery and is heading to the restaurant.":"The restaurant marked your food ready. We’re finding a nearby rider.",
+        PICKED_UP:"Your rider has picked up the order and is heading to you.",
+        DELIVERED:"Your delivery is complete.",
+        REJECTED:"Please contact support if you need help with the payment.",
+        CANCELLED:"This order is no longer active.",
+    };
+    $("orderHeadline").textContent=headlines[snapshot.status]||"Order update";
+    $("orderSubheadline").textContent=[currentOrderMeta?.restaurant?.name,currentOrderMeta?.items?.length?`${currentOrderMeta.items.length} dish types`:"",currentOrderMeta?.total!=null?T.money(currentOrderMeta.total):""].filter(Boolean).join(" · ")||subheads[snapshot.status]||"Your order status has changed.";
+    $("orderNumber").textContent=`ORDER · ${snapshot.order_id.slice(0,8).toUpperCase()}`;
+
+    const timeline=$("orderTimeline");timeline.replaceChildren();
+    const steps=["Order placed","Restaurant accepted","Food ready","Rider picked up","Delivered"];
+    const stepIcons=["✓","🍳","🥡","🏍️","✓"];
+    for(let i=0;i<steps.length;i++){
+        const item=document.createElement("li");
+        const complete=snapshot.status==="DELIVERED"||i<activeStage;
+        item.className=`order-step${!terminal&&complete?" complete":""}${!terminal&&!complete&&i===activeStage?" active":""}${terminal?" paused":""}`;
+        const icon=document.createElement("span");icon.className="order-step-icon";icon.textContent=stepIcons[i];
+        const label=document.createElement("span");label.textContent=steps[i];
+        item.append(icon,label);timeline.append(item);
+    }
+
+    const riderCard=$("orderRiderCard");riderCard.replaceChildren();
+    if(snapshot.assignment?.rider){
+        riderCard.classList.remove("hidden");
+        const avatar=document.createElement("span");avatar.className="rider-avatar";avatar.textContent="🏍️";
+        const copy=document.createElement("div");copy.className="rider-copy";
+        const label=document.createElement("span");label.className="eyebrow";label.textContent="YOUR DELIVERY PARTNER";
+        const name=document.createElement("strong");name.textContent=snapshot.assignment.rider.name;
+        const status=document.createElement("span");status.className="subtle";status.textContent=snapshot.status==="PICKED_UP"?"On the way to your address":"Assigned to your order";
+        copy.append(label,name,status);
+        const mapHint=document.createElement("span");mapHint.className="rider-map-hint";mapHint.textContent="Live map below";
+        riderCard.append(avatar,copy,mapHint);
+    }else{
+        riderCard.classList.toggle("hidden",snapshot.status!=="READY");
+        if(snapshot.status==="READY")riderCard.textContent="Finding an available rider near the restaurant…";
+    }
+
     const metrics=$("trackingMetrics");metrics.classList.remove("hidden");metrics.replaceChildren();
     const metric=(label,value)=>{const card=document.createElement("div");card.className="metric";const small=document.createElement("small");small.textContent=label;const strong=document.createElement("strong");strong.textContent=value;card.append(small,strong);metrics.append(card)};
-    metric("Order status",T.statusLabel(snapshot.status));metric("Distance",snapshot.distance_meters==null?"Waiting for rider":`${(snapshot.distance_meters/1000).toFixed(1)} km`);metric("ETA",snapshot.eta_minutes==null?"—":`~${snapshot.eta_minutes} min`);
-    orderMarkers.forEach(marker=>map.removeLayer(marker));orderMarkers=[];
-    const points=[snapshot.map.pickup,snapshot.map.dropoff,snapshot.map.rider].filter(Boolean);
-    for(const [i,p]of points.entries()){const marker=T.marker(map,p,p.label,["#e89b31","#db5b4d","#2d83cb"][i]);if(marker)orderMarkers.push(marker)}
-    if(points.length===1)map.setView([points[0].lat,points[0].lng],15);if(points.length>1)map.fitBounds(L.latLngBounds(points.map(p=>[p.lat,p.lng])).pad(.15));
+    metric("Order status",T.statusLabel(snapshot.status));
+    metric("Distance to you",snapshot.distance_meters==null?"Waiting for rider GPS":`${(snapshot.distance_meters/1000).toFixed(1)} km`);
+    metric("Estimated arrival",snapshot.eta_minutes==null?"Updating after pickup":"~"+snapshot.eta_minutes+" min");
+    $("orderStatus").textContent=subheads[snapshot.status]||"We’ll update this page when the order changes.";
+}
+
+async function loadTracking(orderId) {
+    const snapshot=await T.request(`/api/orders/${encodeURIComponent(orderId)}/tracking`,{token});
+    orderPlaced=true;
+    renderOrderExperience(snapshot);
+    if(snapshot.assignment&&showingOrderExperience)showDeliveryMap();
+    else $("customerMapCard").classList.add("hidden");
+    if(map){
+        orderMarkers.forEach(marker=>map.removeLayer(marker));orderMarkers=[];
+        const points=[snapshot.map.pickup,snapshot.map.dropoff,snapshot.map.rider].filter(Boolean);
+        for(const [i,p]of points.entries()){const marker=T.marker(map,p,p.label,["restaurant","home","rider"][i]);if(marker)orderMarkers.push(marker)}
+        if(points.length===1)map.setView([points[0].lat,points[0].lng],15);if(points.length>1)map.fitBounds(L.latLngBounds(points.map(p=>[p.lat,p.lng])).pad(.15));
+    }
 }
 
 async function attachTracking(orderId) {
     trackingAbort?.abort();currentOrderId=orderId;$("refreshOrder").classList.remove("hidden");
+    if(!currentOrderMeta){try{currentOrderMeta=await T.request(`/api/orders/${encodeURIComponent(orderId)}`,{token})}catch(error){console.warn("Order details unavailable:",error.message)}}
     await loadTracking(orderId);
     trackingAbort=new AbortController();
     T.streamOrder(orderId,token,async(name)=>{if(["snapshot","assignment.created","rider.location","order.status"].includes(name)){await loadTracking(orderId);if(name==="order.status")toast("Order status updated.")}},trackingAbort.signal).catch(error=>{if(!trackingAbort.signal.aborted)T.setMessage($("checkoutMessage"),error.message,true)});
 }
 
 $("refreshOrder").addEventListener("click",()=>currentOrderId&&loadTracking(currentOrderId).catch(error=>toast(error.message)));
+$("returnToShop").addEventListener("click",()=>{
+    showingOrderExperience=false;
+    $("orderExperience").classList.add("hidden");$("shopScreen").classList.remove("hidden");$("customerMapCard").classList.add("hidden");
+    $("orderShortcut").classList.toggle("hidden",!currentOrderId);
+    $("welcomeTitle").textContent="Find your next favourite";$("welcomeSubtitle").textContent="Choose a verified restaurant and explore its menu.";
+    updateDeliveryAvailability();renderCart();
+});
+$("viewCurrentOrder").addEventListener("click",()=>{
+    if(!currentOrderId)return;
+    showingOrderExperience=true;
+    loadTracking(currentOrderId).catch(error=>toast(error.message));
+});
 $("refreshRestaurants").addEventListener("click",loadRestaurants);
 validateSession();

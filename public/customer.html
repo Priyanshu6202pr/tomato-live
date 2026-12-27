@@ -19,16 +19,46 @@
       <p id="authMessage" class="message"></p><div class="auth-switch"><span id="authSwitchText">New to Tomato Live?</span> <button id="toggleAuth" class="link-button" type="button">Create account</button></div>
     </section>
     <section id="app" class="hidden">
-      <div class="heading"><div><div class="eyebrow">CUSTOMER</div><h1>What sounds good?</h1><p>Choose a restaurant, build your cart and follow your delivery live.</p></div><span id="accountName" class="pill"></span></div>
-      <div class="layout">
-        <aside class="controls stack">
-          <section class="card"><div class="section-title"><h2>Restaurants near you</h2><button id="refreshRestaurants" class="button secondary small">Refresh</button></div><div id="restaurants" class="restaurant-list"><div class="empty">Loading restaurants…</div></div></section>
-          <section class="card"><div class="section-title"><h2 id="menuTitle">Menu</h2></div><div id="menu" class="menu-list"><div class="empty">Choose a restaurant to view its menu.</div></div></section>
-          <section class="card"><h2>Your cart</h2><div id="cart"><div class="empty">Your cart is empty.</div></div><div id="cartTotal" class="total hidden"></div><button id="checkout" class="button" type="button" style="width:100%;margin-top:12px" disabled>Place and pay</button><p id="checkoutMessage" class="message"></p></section>
-          <section class="card"><h2>Delivery address</h2><p class="subtle">Search for an address or open the map to choose a delivery point. Restaurant locations appear on the map.</p><div class="map-search"><input id="addressQuery" class="input" placeholder="Search an address or place"><button id="searchAddress" class="button secondary" type="button">Search</button></div><div id="addressResults" class="map-search-results"></div><button id="openDeliveryMap" class="button secondary" type="button">Choose delivery point on map</button><div id="selectedAddress" class="success hidden"></div></section>
-          <section class="card"><div class="section-title"><h2>Current order</h2><button id="refreshOrder" class="button secondary small hidden">Refresh</button></div><div id="orderStatus" class="empty">Place an order to see delivery status.</div><div id="trackingMetrics" class="tracking-summary hidden"></div></section>
-        </aside>
-        <section id="customerMapCard" class="card map-card hidden"><div class="section-title"><div><div class="eyebrow">PICKUP AND DELIVERY</div><h2>Choose your dropoff point</h2></div><button id="useLocation" class="button secondary small" type="button">Use my location</button></div><div id="customerMap" class="map" aria-label="Restaurant and delivery location map"></div><div class="map-legend"><span class="legend-item"><i class="legend-dot" style="background:#e89b31"></i>Restaurants</span><span class="legend-item"><i class="legend-dot" style="background:#db5b4d"></i>Your delivery point</span><span class="legend-item"><i class="legend-dot" style="background:#2d83cb"></i>Your rider</span></div><p class="fineprint">Map tiles © OpenStreetMap contributors · Address search is user-triggered and rate limited.</p></section>
+      <div class="customer-welcome"><div><div class="eyebrow">GOOD FOOD, ON ITS WAY</div><h1 id="welcomeTitle">Find your next favourite</h1><p id="welcomeSubtitle">Choose a verified restaurant and explore its menu.</p></div><span id="accountName" class="account-pill"></span></div>
+
+      <section id="orderShortcut" class="order-shortcut card hidden"><div><div class="eyebrow">YOUR ORDER</div><strong id="orderShortcutText">Order status is updating</strong></div><button id="viewCurrentOrder" class="button secondary small" type="button">View order</button></section>
+
+      <section id="orderExperience" class="order-experience hidden">
+        <div class="order-experience-head">
+          <div><div class="eyebrow">LIVE ORDER</div><h2 id="orderHeadline">Your order is confirmed</h2><p id="orderSubheadline" class="subtle"></p></div>
+          <div class="order-meta"><span id="orderNumber" class="pill"></span><button id="refreshOrder" class="button secondary small" type="button">Refresh status</button></div>
+        </div>
+        <ol id="orderTimeline" class="order-timeline" aria-label="Order progress"></ol>
+        <div id="orderRiderCard" class="order-rider-card hidden"></div>
+        <div id="trackingMetrics" class="tracking-summary hidden"></div>
+        <div id="orderStatus" class="order-status-copy"></div>
+        <button id="returnToShop" class="button" type="button">Go to home screen</button>
+      </section>
+
+      <section id="shopScreen">
+        <section class="card restaurant-section">
+          <div class="section-title restaurant-section-head"><div><div class="eyebrow">PICK A PLACE</div><h2>Restaurants near you</h2></div><button id="refreshRestaurants" class="button secondary small" type="button">Refresh</button></div>
+          <div id="restaurants" class="restaurant-list restaurant-strip"><div class="empty">Loading restaurants…</div></div>
+        </section>
+
+        <div class="shop-layout">
+          <main class="menu-column">
+            <section id="selectedRestaurantCard" class="selected-restaurant card hidden">
+              <div class="restaurant-avatar" aria-hidden="true">🍽️</div>
+              <div class="selected-restaurant-copy"><div class="eyebrow">SELECTED RESTAURANT</div><h2 id="selectedRestaurantName"></h2><p id="selectedRestaurantAddress" class="subtle"></p></div>
+              <span id="selectedMenuCount" class="pill"></span>
+            </section>
+            <section class="card menu-card"><div class="section-title"><div><div class="eyebrow">FRESH FROM THE KITCHEN</div><h2 id="menuTitle">Choose a restaurant</h2></div></div><div id="menu" class="menu-list"><div class="empty">Select a restaurant above to see its menu.</div></div></section>
+          </main>
+
+          <aside class="checkout-column stack">
+            <section class="card cart-card"><div class="section-title"><h2>Your order</h2><span id="cartCount" class="pill">0 items</span></div><div id="cart"><div class="empty">Your cart is empty. Add a dish to get started.</div></div><div id="cartTotal" class="total hidden"></div><button id="checkout" class="button checkout-button" type="button" disabled>Place order · pay securely</button><p id="checkoutMessage" class="message"></p><div class="checkout-note">Local demo checkout · mock payment</div></section>
+            <section class="card address-card"><div class="eyebrow">DELIVERY ADDRESS</div><h2>Where should we bring it?</h2><div class="map-search"><input id="addressQuery" class="input" placeholder="Search street, neighbourhood or area"><button id="searchAddress" class="button secondary" type="button">Search</button></div><div id="addressResults" class="map-search-results"></div><button id="openDeliveryMap" class="button secondary map-select-button" type="button">Pin delivery location on map</button><div id="selectedAddress" class="success hidden"></div><p id="deliveryAreaMessage" class="message">Choose a restaurant and delivery point to check availability.</p></section>
+          </aside>
+        </div>
+      </section>
+
+      <section id="customerMapCard" class="card map-card hidden"><div class="section-title"><div><div class="eyebrow">PICKUP AND DELIVERY</div><h2>Choose your dropoff point</h2></div><button id="useLocation" class="button secondary small" type="button">Use my location</button></div><div id="customerMap" class="map" aria-label="Restaurant and delivery location map"></div><div class="map-legend"><span class="legend-item"><i class="legend-dot" style="background:#e89b31"></i>Restaurant</span><span class="legend-item"><i class="legend-dot" style="background:#db5b4d"></i>Your home</span><span class="legend-item"><i class="legend-dot" style="background:#2d83cb"></i>Rider</span></div><p class="fineprint">Map tiles © OpenStreetMap contributors · Address search is user-triggered and rate limited.</p></section>
       </div>
     </section>
   </main>
