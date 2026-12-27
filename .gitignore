@@ -3,3 +3,5 @@ node_modules
 coverage
 .DS_Store
 npm-debug.log
+architecture/*
+Tomato-Live-Day-1.postman_collection.json

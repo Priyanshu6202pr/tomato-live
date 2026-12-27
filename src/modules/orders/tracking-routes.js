@@ -1,13 +1,10 @@
 const { Router } = require("express");
 const prisma = require("../../config/db");
-const redis = require("../../config/redis");
 const { authenticate } = require("../../middleware/authenticate");
 const { subscribeOrderEvents } = require("../../services/tracking-events");
+const { getFreshRiderLocation } = require("../../services/rider-location");
 
 const router = Router();
-const GEO_KEY = "riders:locations";
-const HEARTBEAT_PREFIX = "rider:last-seen:";
-const RIDER_OFFLINE_AFTER_SECONDS = Number(process.env.RIDER_OFFLINE_AFTER_SECONDS || 60);
 
 async function getAuthorizedOrder(orderId, actor) {
     const order = await prisma.order.findUnique({
@@ -27,20 +24,9 @@ async function getAuthorizedOrder(orderId, actor) {
     return { order };
 }
 
-async function getRiderCoordinates(riderId) {
-    if (!riderId) return null;
-    if (!redis.isOpen) await redis.connect();
-    const result = await redis.sendCommand(["GEOPOS", GEO_KEY, riderId]);
-    const coordinate = Array.isArray(result) ? result[0] : null;
-    if (!Array.isArray(coordinate) || coordinate.length < 2 || coordinate[0] == null || coordinate[1] == null) return null;
-    const heartbeat = Number(await redis.get(`${HEARTBEAT_PREFIX}${riderId}`));
-    if (!Number.isFinite(heartbeat) || Date.now() - heartbeat > RIDER_OFFLINE_AFTER_SECONDS * 1000) return null;
-    return { lng: Number(coordinate[0]), lat: Number(coordinate[1]) };
-}
-
 async function snapshotForOrder(order) {
     const rider = order.assignment?.rider;
-    const riderLocation = rider ? await getRiderCoordinates(rider.id) : null;
+    const riderLocation = rider ? await getFreshRiderLocation(rider.id) : null;
     const dropoff = order.deliveryLat == null || order.deliveryLng == null ? null : {
         lat: order.deliveryLat,
         lng: order.deliveryLng,
@@ -79,7 +65,12 @@ async function snapshotForOrder(order) {
                 address: order.restaurant.address,
             },
             dropoff,
-            rider: riderLocation ? { ...riderLocation, label: "Delivery rider", updated_at: rider.lastSeenAt } : null,
+            rider: riderLocation ? {
+                lat: riderLocation.lat,
+                lng: riderLocation.lng,
+                label: "Delivery rider",
+                updated_at: riderLocation.updatedAt,
+            } : null,
         },
         distance_meters: distanceMeters,
         eta_minutes: etaMinutes,

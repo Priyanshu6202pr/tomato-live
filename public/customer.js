@@ -422,4 +422,5 @@ $("viewCurrentOrder").addEventListener("click",()=>{
     loadTracking(currentOrderId).catch(error=>toast(error.message));
 });
 $("refreshRestaurants").addEventListener("click",loadRestaurants);
+window.tomatoSupportContext=()=>currentOrderId?{order_id:currentOrderId}:{};
 validateSession();

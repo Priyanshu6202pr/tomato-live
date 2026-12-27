@@ -1,0 +1,108 @@
+services:
+  - type: keyvalue
+    name: tomato-live-redis
+    region: singapore
+    plan: 256mb
+    maxmemoryPolicy: noeviction
+    persistenceMode: journal-snapshot
+    ipAllowList: []
+
+  - type: web
+    name: tomato-live-api
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: npm start
+    preDeployCommand: npx prisma migrate deploy
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-live-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: tomato-live-redis
+          type: keyvalue
+          property: connectionString
+      - key: RIDER_LOCATION_TTL_SECONDS
+        value: "90"
+      - key: RIDER_OFFLINE_AFTER_SECONDS
+        value: "60"
+      - key: RIDER_OFFER_TTL_SECONDS
+        value: "30"
+      - key: DISPATCH_RADIUS_KM
+        value: "5"
+      - key: DELIVERY_RADIUS_KM
+        value: "5"
+      - key: ESTIMATED_RIDER_SPEED_KMH
+        value: "20"
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRES_IN
+        value: 1d
+      - key: ENABLE_EVAL_ENDPOINTS
+        value: "false"
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      - key: PAYMENT_WEBHOOK_TOLERANCE_SECONDS
+        value: "300"
+      - key: ENABLE_MOCK_PAYMENT_CONFIRM
+        value: "false"
+      - key: GEOCODER_USER_AGENT
+        sync: false
+      - key: GEOCODER_SEARCH_URL
+        value: https://nominatim.openstreetmap.org/search
+      - key: GEOCODER_REVERSE_URL
+        value: https://nominatim.openstreetmap.org/reverse
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-6.1-terra
+      - key: ADMIN_NAME
+        value: Tomato Live Admin
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+  - type: worker
+    name: tomato-live-dispatch-worker
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: npm run worker:dispatch
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tomato-live-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: tomato-live-redis
+          type: keyvalue
+          property: connectionString
+      - key: RIDER_OFFLINE_AFTER_SECONDS
+        value: "60"
+      - key: RIDER_OFFER_TTL_SECONDS
+        value: "30"
+      - key: DISPATCH_RADIUS_KM
+        value: "5"
+
+databases:
+  - name: tomato-live-db
+    databaseName: tomato_live
+    user: tomato_live
+    region: singapore
+    plan: 0.1c-256mb
+    postgresMajorVersion: "16"

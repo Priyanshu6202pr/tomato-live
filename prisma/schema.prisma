@@ -60,6 +60,10 @@ enum RefundStatus {
   FAILED
 }
 
+enum NotificationType {
+  RESTAURANT_SUGGESTION
+}
+
 model User {
   id                  String       @id @default(uuid())
   name                String
@@ -72,6 +76,7 @@ model User {
   verificationReviewsRestaurant Restaurant[] @relation("RestaurantReviewer")
   verificationReviewsRider      Rider[]      @relation("RiderReviewer")
   orderStatusChanges  OrderStatusHistory[] @relation("OrderStatusActor")
+  notifications       Notification[]
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
 }
@@ -105,6 +110,7 @@ model Restaurant {
   reviewedBy         User?              @relation("RestaurantReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   menuItems          MenuItem[]
   orders             Order[]
+  suggestions        RestaurantSuggestion[]
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -170,6 +176,7 @@ model Order {
   statusHistory     OrderStatusHistory[]
   riderOffers       RiderOffer[]
   assignment        DeliveryAssignment?
+  suggestions       RestaurantSuggestion[]
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
@@ -273,4 +280,30 @@ model DeliveryAssignment {
   updatedAt  DateTime                 @updatedAt
 
   @@index([riderId, status])
+}
+
+model RestaurantSuggestion {
+  id           String     @id @default(uuid())
+  orderId      String
+  restaurantId String
+  order        Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([orderId, restaurantId])
+  @@index([restaurantId, createdAt])
+}
+
+model Notification {
+  id              String           @id @default(uuid())
+  recipientUserId String
+  type            NotificationType
+  title           String
+  body            String
+  data            Json?
+  readAt          DateTime?
+  recipient       User             @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+  createdAt       DateTime         @default(now())
+
+  @@index([recipientUserId, readAt, createdAt])
 }

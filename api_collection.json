@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "25c2ac3b-e442-47f4-9aa3-06e2e69705d1",
-    "name": "Tomato Live API — Full Project",
-    "description": "Implemented requests are grouped first. The Planned / not implemented yet folder contains the rest of the project contract for later; those requests currently return 404. Set adminPassword in a private Postman environment after seeding the local admin.",
+    "name": "Tomato Live API \u2014 Full Project",
+    "description": "Implemented requests are grouped first. The AI order support folder requires OPENAI_API_KEY in the backend .env and an owned orderId. Set adminPassword in a private Postman environment after seeding the local admin.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -125,9 +125,372 @@
       "key": "paymentWebhookSecret",
       "value": "whsec_aiopen_r2_test",
       "type": "string"
+    },
+    {
+      "key": "suggestedRestaurantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "notificationId",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
+    {
+      "name": "AI order support \u2014 implemented (OPENAI_API_KEY required)",
+      "item": [
+        {
+          "name": "Ask where my order is",
+          "description": "Requires a customer JWT, owned orderId, and OPENAI_API_KEY in the backend .env.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/support/ask",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "ask"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"question\": \"Where is my order? Has the restaurant accepted it and has a rider been assigned?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.suggestions && body.suggestions.length) pm.collectionVariables.set(\"suggestedRestaurantId\", body.suggestions[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask restaurant for next order step",
+          "description": "Only the owning restaurant can ask. The assistant exposes a tool scoped to that restaurant order.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{restaurant1Token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"question\": \"What should I do next for this order?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://{{baseUrl}}/api/support/restaurant-ask",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "restaurant-ask"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ask why my order is late",
+          "description": "The answer is based on lifecycle timestamps. Delay thresholds are optional and configured through SUPPORT_*_MINUTES variables.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/support/ask",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "ask"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"question\": \"Why is my order late? Only tell me a cause if the recorded timestamps and configured thresholds confirm it.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ask for assigned rider contact",
+          "description": "A phone number is returned separately from the model answer only when the rider is assigned and has a saved number.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/support/ask",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "ask"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"question\": \"Can I contact the delivery rider? Give me the saved phone number if available.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ask for nearby restaurant suggestions",
+          "description": "Suggestions are sourced from active admin-approved restaurants within the saved delivery area.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/support/ask",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "ask"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"question\": \"Suggest a verified nearby restaurant with pizza on the menu.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.suggestions && body.suggestions.length) pm.collectionVariables.set(\"suggestedRestaurantId\", body.suggestions[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Notify a suggested restaurant",
+          "description": "Only a restaurant that the assistant previously suggested for this owned order can receive this in-app notification.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{customerToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/support/suggestions/notify",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "suggestions",
+                "notify"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"restaurant_id\": \"{{suggestedRestaurantId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body.notification_id) pm.collectionVariables.set(\"notificationId\", body.notification_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List restaurant notifications",
+          "description": "Returns in-app customer-interest notifications for the logged-in restaurant.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{restaurant1Token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/notifications",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "notifications"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark a restaurant notification read",
+          "description": "Marks one notification belonging to the logged-in restaurant as read.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{restaurant1Token}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://{{baseUrl}}/api/notifications/{{notificationId}}/read",
+              "protocol": "http",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
     {
       "name": "Browser frontends",
       "description": "Basic browser UI for each role. Open these links in a browser; Postman returns the HTML page only.",
@@ -1738,7 +2101,7 @@
       ]
     },
     {
-      "name": "Implemented alternate branch — reject paid order",
+      "name": "Implemented alternate branch \u2014 reject paid order",
       "item": [
         {
           "name": "Reject paid order (alternate branch; use a separate PLACED order)",
@@ -1784,7 +2147,7 @@
       ]
     },
     {
-      "name": "Implemented alternate branch — cancel paid order",
+      "name": "Implemented alternate branch \u2014 cancel paid order",
       "description": "Alternative flow. Use a separate paid order still in PLACED state; do not run this after the primary order is accepted.",
       "item": [
         {
@@ -1835,7 +2198,7 @@
       "description": "Requires ENABLE_EVAL_ENDPOINTS=true.",
       "item": [
         {
-          "name": "POST /api/eval/actors — Create test actors",
+          "name": "POST /api/eval/actors \u2014 Create test actors",
           "description": "Requires ENABLE_EVAL_ENDPOINTS=true. Creates bulk approved evaluator actors.",
           "request": {
             "method": "POST",
@@ -1872,7 +2235,7 @@
       ]
     },
     {
-      "name": "Rider dispatch — implemented",
+      "name": "Rider dispatch \u2014 implemented",
       "description": "After a restaurant marks an order READY, the BullMQ worker offers it to the nearest eligible rider. A rider offer expires after 30 seconds. Once accepted, the assigned rider marks PICKED_UP and then DELIVERED.",
       "item": [
         {
@@ -2212,46 +2575,6 @@
       "description": "Only features still outside the implemented non-AI flow are listed here.",
       "item": [
         {
-          "name": "Ask support about order",
-          "description": "PLANNED: route is not implemented yet.",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{customerToken}}",
-                "type": "text"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"question\": \"Where is my order?\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "http://{{baseUrl}}/api/support/ask",
-              "protocol": "http",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "support",
-                "ask"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
           "name": "Open API documentation",
           "description": "PLANNED: Swagger/OpenAPI route is not implemented yet.",
           "request": {
@@ -2273,7 +2596,7 @@
       ]
     },
     {
-      "name": "Implemented alternate payment branch — mock confirm",
+      "name": "Implemented alternate payment branch \u2014 mock confirm",
       "description": "Alternative payment flow for local frontend development. Do not run after the signed webhook for the same order.",
       "item": [
         {

@@ -62,8 +62,14 @@
       </div>
     </section>
   </main>
+  <button id="supportLauncher" class="support-launcher hidden" type="button">Ask Tomato support</button>
+  <section id="supportPanel" class="support-panel hidden" aria-label="Tomato Live order support">
+    <header class="support-head"><div><div class="eyebrow">TOMATO LIVE</div><strong>Order support</strong></div><button id="supportExit" class="button secondary small" type="button">Exit chat</button></header>
+    <div id="supportMessages" class="support-messages" aria-live="polite"><div class="support-welcome">Ask where your order is, why it is late, or whether a rider has been assigned.</div></div>
+    <form id="supportForm" class="support-form"><input id="supportInput" class="input" maxlength="2000" placeholder="Ask about your order…" autocomplete="off" required><button id="supportSend" class="button small" type="submit">Send</button></form>
+  </section>
   <div id="toast" class="toast hidden"></div>
   <footer><a href="/tracking">Open live tracking</a> · Map tiles © OpenStreetMap contributors · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">Report a map issue</a></footer>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script src="/dashboard-common.js"></script><script src="/customer.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script src="/dashboard-common.js"></script><script src="/customer.js"></script><script src="/support-widget.js"></script>
 </body>
 </html>

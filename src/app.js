@@ -11,6 +11,8 @@ const paymentRoutes = require("./modules/payments/routes");
 const riderRoutes = require("./modules/riders/routes");
 const trackingRoutes = require("./modules/orders/tracking-routes");
 const geocodeRoutes = require("./modules/geocode/routes");
+const supportRoutes = require("./modules/support/support.routes");
+const notificationRoutes = require("./modules/notifications/routes");
 const errorHandler = require("./middleware/error-handler");
 
 const app = express();
@@ -59,6 +61,8 @@ app.use("/api/orders", orderRoutes);
 app.use("/api/orders", trackingRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/riders", riderRoutes);
+app.use("/api/support", supportRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 app.use((req, res, next) => {
     next({ status: 404, code: "NOT_FOUND", message: "Route not found" });
